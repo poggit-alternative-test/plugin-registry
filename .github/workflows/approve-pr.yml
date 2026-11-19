@@ -393,11 +393,43 @@ jobs:
                   m = re.search(rf'^{name}:\s*(.+)$', content, re.MULTILINE)
                   return strip_quotes(m.group(1)) if m else ''
 
+              def get_list_field(name):
+                  m = re.search(rf'^{re.escape(name)}:[ \t]*(.*)$', content, re.MULTILINE)
+                  if not m:
+                      return []
+
+                  value = m.group(1).strip()
+                  if value.startswith('[') and value.endswith(']'):
+                      values = value[1:-1].split(',')
+                  elif value.startswith('-'):
+                      values = [value[1:].strip()]
+                  elif value:
+                      values = value.split(',')
+                  else:
+                      values = []
+                      for line in content[m.end():].splitlines():
+                          if line and not line[0].isspace():
+                              break
+                          if not line.strip() or line.lstrip().startswith('#'):
+                              continue
+                          item = re.match(r'^\s*-\s*(.*?)\s*$', line)
+                          if not item:
+                              break
+                          values.append(item.group(1))
+
+                  result = []
+                  for item in values:
+                      item = strip_quotes(item.strip())
+                      if item:
+                          result.append(item)
+                  return result
+
               name = get_field('name')
               version_raw = get_field('version')
               api_field = get_field('api')
               author_field = get_field('author')
-              authors_field = get_field('authors')
+              authors_field = get_list_field('authors')
+              contributors_list = get_list_field('contributors')
               description = get_field('description')
 
               if not name:
@@ -418,12 +450,13 @@ jobs:
               if author_field:
                   author_list = [strip_quotes(a) for a in re.split(r'[,\s]+', author_field) if a.strip()]
               elif authors_field:
-                  if ',' in authors_field or authors_field.startswith('-'):
-                      author_list = [strip_quotes(a) for a in re.findall(r'^\s*-\s*(.+)', authors_field, re.MULTILINE) if a.strip()]
-                  else:
-                      author_list = [strip_quotes(authors_field)]
+                  author_list = authors_field
               else:
                   author_list = []
+
+              for contributor in contributors_list:
+                  if contributor not in author_list:
+                      author_list.append(contributor)
 
               print(f"  name: {name}")
               print(f"  version: {version_raw}")

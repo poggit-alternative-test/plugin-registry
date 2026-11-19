@@ -77,7 +77,7 @@
     "author": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Array of author strings from plugin.yml author/authors field."
+      "description": "Array of author strings from plugin.yml author/authors fields, including contributors when present."
     },
 
     "description": {

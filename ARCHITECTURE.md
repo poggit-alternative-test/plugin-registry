@@ -126,6 +126,9 @@ Frontend (plugin-registry GitHub Pages):
 Fields that MUST be read automatically (never ask the developer to re-enter these manually):
 `name`, `version`, `api` (PM API version), `main`, `author`/`authors`, `description`.
 
+When present, the optional `contributors` field should also be read
+automatically and merged into the registry entry's `author` array.
+
 Note: `depend` (virion/dependency) is available in plugin.yml but not currently displayed in the registry.
 
 ### 5.2 Fields in submission YAML file (developer-submitted)
@@ -143,7 +146,7 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
   "name": "PluginName",
   "version": "1.2.0",
   "api": ["5.x"],
-  "author": ["username"],
+  "author": ["username", "contributorname"],
   "description": "A short description of what this plugin does.",
   "category": "economy",
   "icon_path": "assets/icon.png",
