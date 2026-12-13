@@ -148,19 +148,34 @@ jobs:
               _, repo_data = gh_api_json(f'/repos/{owner}/{repo}')
               new_stars = repo_data.get('stargazers_count', 0) if repo_data else 0
 
-              # ── Fetch the APPROVED release (the tag that was submitted) ────
-              # download_count must describe the version that is listed in the
-              # registry (entry['tag']), NOT whatever the repo published since:
-              # /releases/latest would report a newer, unapproved version's
-              # downloads next to the approved version number.
-              # Entries without a tag (very old data) fall back to /releases/latest.
-              approved_tag = entry.get('tag')
-              if approved_tag:
-                  status, release = gh_api_json(
-                      f'/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(approved_tag, safe="")}'
-                  )
-              else:
-                  status, release = gh_api_json(f'/repos/{owner}/{repo}/releases/latest')
+              # ── Fetch releases ONCE; reuse for download_count and download_total ──
+              # per_page=100 (the default is 30, which silently truncated
+              # download_total for plugins with many releases).
+              status, all_releases = gh_api_json(f'/repos/{owner}/{repo}/releases?per_page=100')
+
+              release = None
+              if status < 400:
+                  all_releases = all_releases or []
+                  approved_tag = entry.get('tag')
+                  if approved_tag:
+                      # download_count must describe the version that is listed in the
+                      # registry (entry['tag']), NOT whatever the repo published since.
+                      release = next(
+                          (r for r in all_releases if r.get('tag_name') == approved_tag), None
+                      )
+                      if release is None and len(all_releases) >= 100:
+                          # The approved tag may be older than the newest 100 releases:
+                          # only then spend one extra request on it.
+                          status, release = gh_api_json(
+                              f'/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(approved_tag, safe="")}'
+                          )
+                      elif release is None:
+                          status = 404  # approved release was deleted
+                  else:
+                      # Entries without a tag (very old data): newest stable release.
+                      release = next((r for r in all_releases if not r.get('prerelease', False)), None)
+                      if release is None:
+                          status = 404
 
               if status == 404:
                   entry['unavailable'] = True
@@ -194,19 +209,16 @@ jobs:
               new_download_count = phar_asset.get('download_count', 0)
               phar_url = phar_asset['browser_download_url']
 
-              # ── Fetch all releases for download_total ───────────────────────
-              # Sum downloads across all stable releases (non-prerelease)
-              # We use /releases (not /releases/latest) to get ALL releases
-              _, all_releases = gh_api_json(f'/repos/{owner}/{repo}/releases')
+              # ── download_total: reuse the release list fetched above ────────
+              # Sum downloads across all stable releases (non-prerelease).
               new_download_total = 0
-              if all_releases:
-                  for rel in all_releases:
-                      # Only count stable (non-prerelease) releases
-                      if not rel.get('prerelease', False):
-                          for asset in rel.get('assets', []):
-                              if asset['name'].lower().endswith('.phar'):
-                                  new_download_total += asset.get('download_count', 0)
-                                  break  # only count .phar per release
+              for rel in all_releases:
+                  # Only count stable (non-prerelease) releases
+                  if not rel.get('prerelease', False):
+                      for asset in rel.get('assets', []):
+                          if asset['name'].lower().endswith('.phar'):
+                              new_download_total += asset.get('download_count', 0)
+                              break  # only count .phar per release
 
               # ── Determine build_tier (stable only) ─────────────────────
               # NOTE: build_tier is intentionally NOT updated during sync.
