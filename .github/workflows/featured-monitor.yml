@@ -44,25 +44,26 @@ jobs:
       # ── Check if it's a featured label change ─────────────────────────
       - name: Check label
         id: check-label
+        env:
+          LABEL_NAME: ${{ github.event.label.name }}
+          EVENT_ACTION: ${{ github.event.action }}
         run: |
-          LABEL_NAME="${{ github.event.label.name }}"
           echo "Label changed: $LABEL_NAME"
-          echo "Action: ${{ github.event.action }}"
+          echo "Action: $EVENT_ACTION"
 
           if [ "$LABEL_NAME" = "featured" ]; then
             echo "is_featured_change=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_featured_change=false" >> "$GITHUB_OUTPUT"
+            echo "Not the 'featured' label - all remaining steps are skipped."
           fi
 
-      # ── Skip if not featured label ────────────────────────────────────
-      - name: Skip if not featured
-        if: steps.check-label.outputs.is_featured_change != 'true'
-        run: exit 0
-
       # ── Find plugin by submission PR number ─────────────────────────────
+      # Every step below is gated on is_featured_change: `exit 0` in a step
+      # only ends that step, so a separate "skip" step cannot stop the job.
       - name: Find plugin
         id: find-plugin
+        if: steps.check-label.outputs.is_featured_change == 'true'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
@@ -90,23 +91,27 @@ jobs:
           echo "$RESULT"
           echo "$RESULT" >> "$GITHUB_OUTPUT"
 
-      # ── Skip if no matching plugin found ───────────────────────────────
-      - name: Skip if not found
-        if: steps.find-plugin.outputs.found == 'none'
+      # ── Report when no matching plugin was found ────────────────────────
+      - name: Report no matching plugin
+        if: steps.check-label.outputs.is_featured_change == 'true' && steps.find-plugin.outputs.found == 'none'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          echo "No plugin found with submission_pr_number=${{ github.event.pull_request.number }}"
+          echo "No plugin found with submission_pr_number=$PR_NUMBER"
           echo "This PR may not be linked to an approved plugin entry."
-          exit 0
 
       # ── Update featured status via GitHub API ──────────────────────────
       # Uses SHA-based optimistic locking to prevent race conditions
       # Also checks if plugin is unavailable before setting featured
       - name: Update featured status via GitHub API
         id: process
+        if: steps.check-label.outputs.is_featured_change == 'true' && steps.find-plugin.outputs.found != 'none'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BRANCH: ${{ github.ref_name }}
+          # On pull_request events github.ref_name is "<N>/merge", not a branch.
+          # Use the PR's base branch there; schedule/dispatch fall back to ref_name.
+          BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
           PLUGIN_ID: ${{ steps.find-plugin.outputs.found }}
           ACTION: ${{ github.event.action }}
         run: |
@@ -203,7 +208,9 @@ jobs:
                   })
 
                   print("✓ Successfully updated via GitHub API")
-                  print(f"action={action}" >> open(os.environ.get('GITHUB_OUTPUT', '/dev/stdout'), 'a'))
+                  # `str >> file` is a TypeError in Python; append to GITHUB_OUTPUT properly.
+                  with open(os.environ.get('GITHUB_OUTPUT', os.devnull), 'a', encoding='utf-8') as out:
+                      out.write(f"action={action}\n")
                   exit(0)
 
               except urllib.error.HTTPError as e:
@@ -339,7 +346,9 @@ jobs:
                   })
 
                   print("✓ Successfully updated via GitHub API")
-                  print(f"removed={json.dumps(removed_plugins)}" >> open(os.environ.get('GITHUB_OUTPUT', '/dev/stdout'), 'a'))
+                  # `str >> file` is a TypeError in Python; append to GITHUB_OUTPUT properly.
+                  with open(os.environ.get('GITHUB_OUTPUT', os.devnull), 'a', encoding='utf-8') as out:
+                      out.write(f"removed={json.dumps(removed_plugins)}\n")
                   exit(0)
 
               except urllib.error.HTTPError as e:
@@ -367,6 +376,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
           REMOVED: ${{ steps.enforce.outputs.removed }}
         run: |
           python3 << 'PYEOF'
