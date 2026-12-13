@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 << 'PYEOF'
-          import json, os, subprocess, time, urllib.request, urllib.error
+          import json, os, subprocess, time, urllib.parse, urllib.request, urllib.error
           from concurrent.futures import ThreadPoolExecutor, as_completed
 
           FORCE = os.environ.get('FORCE', 'false').lower() == 'true'
@@ -148,8 +148,19 @@ jobs:
               _, repo_data = gh_api_json(f'/repos/{owner}/{repo}')
               new_stars = repo_data.get('stargazers_count', 0) if repo_data else 0
 
-              # ── Fetch /releases/latest (stable release) ────────────────────
-              status, release = gh_api_json(f'/repos/{owner}/{repo}/releases/latest')
+              # ── Fetch the APPROVED release (the tag that was submitted) ────
+              # download_count must describe the version that is listed in the
+              # registry (entry['tag']), NOT whatever the repo published since:
+              # /releases/latest would report a newer, unapproved version's
+              # downloads next to the approved version number.
+              # Entries without a tag (very old data) fall back to /releases/latest.
+              approved_tag = entry.get('tag')
+              if approved_tag:
+                  status, release = gh_api_json(
+                      f'/repos/{owner}/{repo}/releases/tags/{urllib.parse.quote(approved_tag, safe="")}'
+                  )
+              else:
+                  status, release = gh_api_json(f'/repos/{owner}/{repo}/releases/latest')
 
               if status == 404:
                   entry['unavailable'] = True
@@ -161,10 +172,16 @@ jobs:
                   entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
                   return entry, True, f'api_error_{status}'
 
-              # ── Find .phar asset in stable release ───────────────────────
+              # ── Find the approved .phar asset in that release ─────────────
+              # Prefer the exact asset recorded at approval (download_url); a
+              # release can carry several .phar files. Fall back to the first one.
+              phar_assets = [
+                  a for a in release.get('assets', []) if a['name'].lower().endswith('.phar')
+              ]
               phar_asset = next(
-                  (a for a in release.get('assets', []) if a['name'].lower().endswith('.phar')),
-                  None
+                  (a for a in phar_assets
+                   if a.get('browser_download_url') == entry.get('download_url')),
+                  phar_assets[0] if phar_assets else None
               )
 
               if not phar_asset:
