@@ -61,6 +61,7 @@ These require a human logged into GitHub — Claude cannot do these for you:
 - [x] Resolve `icon_url` on every sync per the three-tier fallback (submitted `icon_path` → `icon.png` → `assets/icon.png` → null). Construct the raw.githubusercontent.com URL with the literal `/HEAD/` segment in place of a branch name — GitHub resolves this server-side; no API call to look up the plugin's default branch is needed.
 - [x] Handle the "repo went private / release removed" edge case — mark the entry `unavailable` rather than silently dropping stale data.
 - [x] Commit only if something actually changed (avoid empty commits / unnecessary Pages redeploys).
+- [x] `download_count` is read from the release matching the entry's approved `tag` (asset matched by `download_url`), not `/releases/latest`. One `/releases?per_page=100` call per plugin feeds both `download_count` and `download_total` (see ARCHITECTURE §5.3).
 
 ## Phase 5 — Site (React + Vite + TypeScript + Tailwind)
 
@@ -77,6 +78,8 @@ These require a human logged into GitHub — Claude cannot do these for you:
 - [x] Deployed via GitHub Actions to GitHub Pages.
 
 > **Note**: This is a read-only data viewer. No authentication is required — submission is done via fork+PR on GitHub.
+
+> **Deployment note**: in the current test setup the site lives in its own repo (`poggit-alternative-test/poggit-alternative-test.github.io`, branch `main`), not in the registry repo, and fetches `data/index.json` at runtime. See the "Current test deployment" note in ARCHITECTURE §3.
 
 ## Phase 8 — Polish / hardening pass
 
@@ -95,6 +98,31 @@ These require a human logged into GitHub — Claude cannot do these for you:
   - Posts security analysis results as PR comment
   - Runs after validation workflow completes
   - Updates existing comment if re-run
+
+### Phase 8 follow-up fixes (done after audit)
+
+- [x] `featured-monitor.yml`: replaced the invalid `print(... >> open(...))` (a `TypeError`) with real `GITHUB_OUTPUT` writes; use the PR base branch instead of `github.ref_name` (`N/merge`) on `pull_request` events; gate every step on `is_featured_change` (a step-level `exit 0` does not stop later steps, so any label on a merged PR could set `featured`); pass `BRANCH` to the "Remove labels" step.
+- [x] Site: README sanitization actually runs now (`rehype-sanitize` after `rehype-raw`; the old custom plugin only looked at `raw` nodes, which `rehype-raw` had already replaced). Removed `dompurify`.
+- [x] Site: `preprocessAlerts` no longer rewrites `*`/`_` (it corrupted code) and skips fenced code blocks; README-relative links/images resolve against the plugin repo; per-plugin README state reset; version list no longer guesses `.phar` URLs for old tags.
+- [x] Site: removed dead code (`Layout`, `PluginList`, `SearchBar`, `GitHubIcon`, mock data, `.env.example` with GitHub App IDs, CDN `marked`/`highlight.js` scripts); registry fetch is cached per visit; `tsc --noEmit` is clean.
+
+### Known issues / follow-ups (NOT yet fixed — found in the audit)
+
+`validate-pr.yml` / `post-security-report.yml` / `approve-pr.yml`:
+- [ ] Permission check is bypassed for repos that are forks (the `is_fork and parent` branch allows them without owner/collaborator verification), and a 403 from the collaborator API is only a warning.
+- [ ] §7 rejection is not enforced: missing `plugin.yml`, no stable release, or no `.phar` only emit annotations (no `exit 1`); `approve-pr` then fails *after* the PR is already merged.
+- [ ] §6.3 violations: `${{ steps.*.outputs.* }}` is interpolated into `run:` (files list, and `plugin_repo` taken from the submitter's YAML without the regex check); `$FILE` is expanded into Python source via an unquoted heredoc; workflow-level `permissions` include unused `security-events: write` and `id-token: write`.
+- [ ] The security report is produced by a workflow a fork PR can modify (`pull_request` uses the PR's own workflow file), so `security-report.json` can be forged; for fork PRs `workflow_run.pull_requests` is usually empty, so the comment may never post. Treat the report as advisory; the human review gate is the only real control.
+- [ ] `approve-pr` does not re-run the permission check or the Semgrep scan despite Phase 3 saying it re-runs the Phase 2 checks; re-submission does not update `name`/`category`.
+- [ ] `sync-index` marks entries `unavailable` on transient API errors (rate limit / 5xx), and its result order changes every run (`as_completed`), causing noisy diffs. `sync-index`, `approve-pr` and `featured-monitor` all push to `data/index.json` without rebasing.
+- [ ] `download_total` sums all stable releases instead of only the tags in `all_tags` (ARCHITECTURE §5.3 says "submitted"); `approve-pr` excludes `nightly` tags from it while `sync-index` does not.
+- [ ] `schema/plugin-entry.schema.json` is not used by any workflow, and `build_tier` is declared `type: string` while its `enum` allows `null`.
+- [ ] `featured-monitor` on `pull_request` events from forks gets a read-only token; the label path may still fail with 403 (needs a design decision, e.g. maintainer-triggered `workflow_dispatch`).
+
+Site:
+- [ ] "Last Synced" on the About page is the newest `last_synced_at` in the index, i.e. the last *change*, because sync only commits when something changed.
+- [ ] Styling is mostly inline `style={{}}` + CSS variables, not Tailwind classes as the stack decision says.
+- [ ] `axolotl-pm/pmmp-plugin-actions` is referenced by the site (`ACTIONS_REPO_URL`) and the workflows (signer) — decide when to move/copy it to the final org.
 
 ---
 

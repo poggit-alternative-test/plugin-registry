@@ -46,6 +46,10 @@ The project is split across repos with clearly separated responsibilities:
 | `axolotl-pm/pmmp-plugin-actions` (already exists) | Reusable workflows for building/releasing PocketMine-MP plugins, used by plugin developers |
 | Individual plugin repos (owned by each developer, outside the Axolotl org) | Plugin source + `plugin.yml` + GitHub Releases containing the `.phar` |
 
+> **Current test deployment (temporary)**: until the project moves to the `axolotl-pm` org, the registry runs under `poggit-alternative-test`:
+> `poggit-alternative-test/plugin-registry` (default branch `master`) and the site as its **own repo**, `poggit-alternative-test/poggit-alternative-test.github.io` (default branch `main`). The site is therefore *not* served from the registry repo, and the registry has no Pages workflow; the site fetches `data/index.json` at runtime via `raw.githubusercontent.com/.../HEAD/data/index.json`.
+> `axolotl-pm/pmmp-plugin-actions` stays the attestation signer (`SIGNER_WORKFLOW` in `validate-pr.yml` / `approve-pr.yml`) because no copy exists in the test org — pointing the signer at a repo that does not exist would mark every plugin "Unverified". All site links to the registry come from `REGISTRY_REPO` in the site's `src/lib/constants.ts`.
+
 ## 4. End-to-end system flow
 
 ```
@@ -173,8 +177,8 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 ```
 
 **Fields refreshed by sync workflow** (every 6 hours):
-- `download_count` — download count for current approved version
-- `download_total` — cumulative downloads across all stable releases
+- `download_count` — download count for current approved version, read from the release whose tag equals the entry's approved `tag` (and the `.phar` asset matching `download_url`) — **never** from `/releases/latest`, which can be a newer, unapproved version
+- `download_total` — cumulative downloads across all stable releases (see the note below on how this differs from "submitted" releases)
 - `icon_path`, `icon_url` — re-resolved per 3-tier fallback
 - `stargazers_count` — from GitHub API
 - `unavailable` — marked true if repo/release inaccessible
@@ -188,6 +192,10 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 
 `download_count` is the download count for the current approved stable version. `download_total` is the cumulative download count across all stable releases ever submitted. Frontend displays these as `{download_count}/{download_total}`.
 
+> **Known gap**: the sync workflow currently sums *all* stable (non-prerelease) releases for `download_total`, not only the tags listed in `all_tags`. A release published after approval therefore counts toward the total before it is submitted. Aligning it with `all_tags` is a tracked follow-up (see ROADMAP "Known issues").
+
+> **Implementation note**: sync calls `GET /repos/{owner}/{repo}/releases?per_page=100` once per plugin and derives both `download_count` and `download_total` from that list. `/releases/tags/{tag}` is only an extra request when the approved tag is not within the newest 100 releases. A missing approved release/asset marks the entry `unavailable`.
+
 `build_tier` is one of: `"verified"` (has valid SLSA attestation from pmmp-plugin-actions), `"unverified"` (no valid attestation — CI-built without attestation, manual upload, etc.), or `null` (unknown / release unavailable). Note: `github-actions[bot]` is not a trust signal because it can be impersonated by anyone — only SLSA attestation provides cryptographic proof of build origin. `icon_path` is the developer-submitted path or `null`; `icon_url` uses `HEAD` in place of a branch name so GitHub resolves it server-side to the current default branch — no API call to look up the branch is needed. If neither the submitted path nor `icon.png` nor `assets/icon.png` resolves, the registry's own default icon (constant TBD) is used. `unavailable: true` may be set by the sync workflow when a repo or release becomes inaccessible rather than silently dropping the entry. `all_tags` tracks all stable release tags that have been submitted (newest first), used for cumulative download counting.
 
 ## 6. Security model (defense in depth — 5 layers)
@@ -195,6 +203,7 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 Do not skip or simplify the following layers during implementation:
 
 1. **Frontend**: all text from external sources (`description`, README) is rendered as escaped text / via a sanitized Markdown renderer (e.g. `rehype-sanitize`). Never raw `innerHTML`.
+   - *Implementation note*: raw HTML in a README is only parsed into elements by `rehype-raw`, so `rehype-sanitize` must run **after** it in `rehypePlugins` (a sanitizer placed before it, or one that only looks at `raw` nodes, never sees the HTML). The site uses `rehype-sanitize`'s default (GitHub-style) schema plus the `github-alert-*` class on `<div>`; `<iframe>`, `<form>`, `<style>`, `<base>`, inline `style=` and `on*` handlers are stripped.
 2. **Data entry point**: use structured YAML files in `submissions/` via Pull Requests — structured submissions, not free text.
 3. **GitHub Actions**:
    - `permissions:` at the workflow level defaults to `contents: read`; elevate scope only per-job, only where needed.
