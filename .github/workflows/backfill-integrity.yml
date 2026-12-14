@@ -1,0 +1,102 @@
+name: Backfill Release Integrity
+
+# One-time, maintainer-triggered. Records `attested`, `immutable` and `asset_digest` for entries that
+# were approved before Phase 9 (ARCHITECTURE section 5.4). It never raises a badge: an entry that is
+# "verified" but does not meet both conditions drops to "unverified"; everything else keeps its tier.
+#
+# Safe by default: `dry_run` is true, so the first run only prints a report. Run it with dry_run=false
+# to commit the result.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only report what would change (recommended first)'
+        required: false
+        default: true
+        type: boolean
+      only:
+        description: 'Limit to one plugin id (owner/repo). Empty = every entry that needs it.'
+        required: false
+        default: ''
+        type: string
+
+# Read-only by default; only the commit job gets write access.
+permissions:
+  contents: read
+
+concurrency:
+  group: backfill-integrity
+  cancel-in-progress: false
+
+jobs:
+  # ── Phase 1: check every entry (network, no write access) ───────────────────
+  compute:
+    name: Check entries
+    runs-on: ubuntu-latest
+    outputs:
+      updates: ${{ steps.check.outputs.updates }}
+    steps:
+      - name: Checkout registry repo
+        uses: actions/checkout@v5
+
+      - name: Check entries
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -e
+          python3 scripts/backfill_integrity.py compute data/index.json "$RUNNER_TEMP/patch.json" "$RUNNER_TEMP/report.md" \
+            | tee "$RUNNER_TEMP/log.txt"
+          {
+            echo "## Release integrity backfill"
+            echo ""
+            cat "$RUNNER_TEMP/report.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          UPDATES=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))))" "$RUNNER_TEMP/patch.json")
+          echo "updates=$UPDATES" >> "$GITHUB_OUTPUT"
+
+      - name: Upload patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: backfill-patch
+          path: ${{ runner.temp }}/patch.json
+          retention-days: 7
+
+  # ── Phase 2: commit (write access, only when asked and something changed) ───
+  commit:
+    name: Commit backfill
+    needs: compute
+    if: ${{ !inputs.dry_run && needs.compute.outputs.updates != '0' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout registry repo
+        uses: actions/checkout@v5
+
+      - name: Download patch
+        uses: actions/download-artifact@v4
+        with:
+          name: backfill-patch
+          path: ${{ runner.temp }}/patch
+
+      # The patch is applied to the index as it is NOW (a plugin may have been approved since the check ran),
+      # entry by entry, and only where the entry is still the one that was checked.
+      - name: Apply patch and commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          python3 scripts/backfill_integrity.py apply data/index.json "$RUNNER_TEMP/patch/patch.json"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/index.json
+          git diff --staged --quiet && {
+            echo "Nothing to commit."
+            exit 0
+          }
+          git commit -m "chore: backfill release integrity data"
+          git pull --rebase
+          git push
