@@ -748,7 +748,10 @@ jobs:
               # The download may have failed; fall back to the API digest so the entry is still protected.
               if asset_digest is None and api_digest:
                   asset_digest = api_digest
-              build_tier = 'verified' if (attested and immutable) else 'unverified'
+              # Three badges (ARCHITECTURE §5.4): verified = attested AND immutable; attested = a valid attestation but a
+              # mutable release; unverified = no valid attestation. An immutable release alone does not help: without an
+              # attestation nothing shows the .phar matches the source.
+              build_tier = 'verified' if (attested and immutable) else 'attested' if attested else 'unverified'
               print(f"  attested: {attested}, immutable: {immutable} -> build_tier: {build_tier}")
 
               # Fetch stargazers count

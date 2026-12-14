@@ -167,8 +167,8 @@
 
     "build_tier": {
       "type": "string",
-      "enum": ["verified", "unverified"],
-      "description": "Badge tier, set at approval: 'verified' = valid SLSA attestation from pmmp-plugin-actions AND an immutable release (attested and immutable are both true); 'unverified' = anything else (no valid attestation, a mutable release, manual upload, ...). There is no third state: a plugin that is not proven verified is unverified. Never raised by the sync workflow."
+      "enum": ["verified", "attested", "unverified"],
+      "description": "Badge tier, set at approval and derived from attested and immutable: 'verified' = valid SLSA attestation from pmmp-plugin-actions AND an immutable release (both true); 'attested' = a valid attestation but a mutable release (the owner can still replace the file; the sync detects it); 'unverified' = no valid attestation. Order: verified > attested > unverified. It only ever goes down: never raised by the sync workflow or the backfill, and there is no null."
     },
 
     "attested": {

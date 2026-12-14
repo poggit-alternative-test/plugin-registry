@@ -126,9 +126,15 @@ jobs:
           def yes_no(value):
               return 'yes' if value is True else 'no' if value is False else 'unknown'
 
+          badge_labels = {'verified': 'Verified build', 'attested': 'Attested build', 'unverified': 'Unverified'}
+          badge_label = badge_labels.get(attestation_tier, 'not determined')
+
           if attestation_tier == 'verified':
               attestation_icon = '&#10004;'
               attestation_status = 'Verified'
+          elif attestation_tier == 'attested':
+              attestation_icon = ':information_source:'
+              attestation_status = 'Attested'
           elif attestation_tier == 'skipped':
               attestation_icon = '&#9888;'
               attestation_status = 'Skipped'
@@ -164,10 +170,11 @@ jobs:
               '### Verified Build Check',
               f'{attestation_icon} **Status:** {attestation_status}',
               f"Signed build provenance: **{yes_no(attestation.get('attested'))}** · Immutable release: **{yes_no(attestation.get('immutable'))}**",
+              f'Badge if approved as it is now: **{badge_label}**',
               '',
               compact(attestation_message, 1000),
               '',
-              '> A "Verified build" needs both: build with [pmmp-plugin-actions](https://github.com/axolotl-pm/pmmp-plugin-actions) and publish from a repository with immutable releases enabled (see CONTRIBUTING.md). Without them the plugin is still accepted, as Unverified.',
+              '> **Verified build** = signed build provenance (build with [pmmp-plugin-actions](https://github.com/axolotl-pm/pmmp-plugin-actions)) **and** an immutable release. **Attested build** = provenance only. **Unverified** = no valid provenance. See CONTRIBUTING.md. The plugin is accepted whichever badge it gets.',
               '',
               '***',
               '',
@@ -224,8 +231,10 @@ jobs:
 
           if errors or scan_status != 'passed':
               lines.append(validation_status + ' — security issues require attention before approval.')
+          elif attestation_tier == 'attested':
+              lines.append('&#10004; **Ready for approval** — Security checks passed. The badge will be **Attested build**: the release is mutable, so the file could be replaced later (the registry checks it every 6 hours).')
           elif attestation_tier != 'verified':
-              lines.append('&#10060; **Manual review required** — Attestation is not verified.')
+              lines.append('&#10060; **Manual review required** — No valid attestation: nothing shows the .phar matches the source code, so read the code closely.')
           else:
               lines.append('&#10004; **Ready for approval** — Security checks passed.')
 
@@ -234,14 +243,20 @@ jobs:
               '| Check | Status |',
               '|-------|--------|',
               f"| Attestation | {attestation_icon} {attestation_status} |",
+              f"| Badge | {badge_label} |",
               f"| PHP security scan | {'&#10060; Blocking errors' if errors else ('&#9888; Scan failed' if scan_status != 'passed' else '&#10004; No blocking errors')} |",
               f"| Validation workflow | {'&#10004; Passed' if workflow_conclusion == 'success' else '&#10060; ' + workflow_conclusion.capitalize()} |",
           ])
 
-          if attestation_tier != 'verified':
+          if attestation_tier == 'attested':
               lines.extend([
                   '',
-                  '> For verified builds, use [pmmp-plugin-actions](https://github.com/axolotl-pm/pmmp-plugin-actions).',
+                  '> For **Verified build**, enable immutable releases and publish a new release (see CONTRIBUTING.md, Immutable releases).',
+              ])
+          elif attestation_tier != 'verified':
+              lines.extend([
+                  '',
+                  '> For **Attested build**, build with [pmmp-plugin-actions](https://github.com/axolotl-pm/pmmp-plugin-actions) and `attest: true`; for **Verified build**, also enable immutable releases.',
               ])
 
           lines.extend([

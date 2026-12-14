@@ -15,8 +15,9 @@ What is recorded for an entry (the release is the one that was approved, `entry[
   asset_digest  sha256 of the .phar as it is today
 
 Rules that must never be bent:
-  * A badge is never raised. `build_tier` can only stay as it is or drop from "verified" to "unverified".
-    Getting "verified" for an entry that is not already verified needs a new approval.
+  * A badge is never raised. `build_tier` (verified > attested > unverified) can only stay as it is or go down:
+    a stored "verified" without both conditions becomes "attested", or "unverified" if the attestation no longer
+    verifies. A higher badge for an entry needs a new approval.
   * For a release that is NOT immutable, the recorded digest is just the file as it is today: nothing can
     prove it is the file that was reviewed. The report says so. Immutable releases are locked from the day
     they were published, so for them the digest is exactly what was approved.
@@ -45,6 +46,12 @@ PLUGIN_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$')
 DIGEST = re.compile(r'^sha256:[0-9a-f]{64}$')
 PATCH_FIELDS = ('repo_id', 'attested', 'immutable', 'asset_digest', 'attestation_checked_at', 'build_tier')
 INTEGRITY_FIELDS = ('attested', 'immutable', 'asset_digest')
+TIER_RANK = {'unverified': 0, 'attested': 1, 'verified': 2}
+
+
+def tier_for(attested, immutable):
+    """The badge the two facts earn (ARCHITECTURE section 5.4)."""
+    return 'verified' if attested and immutable else 'attested' if attested else 'unverified'
 
 
 # ── thin wrappers (replaced in tests) ────────────────────────────────────────
@@ -137,9 +144,10 @@ def check_integrity(entry, owner, repo, now):
             immutable = run(['gh', 'release', 'verify-asset', '--repo', f'{owner}/{repo}', '--', entry['tag'], phar]).returncode == 0
 
     fields = {'attested': attested, 'immutable': immutable, 'asset_digest': digest, 'attestation_checked_at': now}
-    # Downgrade only: an entry that was "verified" but does not meet both conditions becomes "unverified".
-    if entry.get('build_tier') == 'verified' and not (attested and immutable):
-        fields['build_tier'] = 'unverified'
+    # Downgrade only: the stored tier drops to what the facts earn, and is never raised.
+    earned = tier_for(attested, immutable)
+    if TIER_RANK.get(earned, 0) < TIER_RANK.get(entry.get('build_tier'), 0):
+        fields['build_tier'] = earned
     note = '' if immutable else ' (release is mutable: digest is the file as it is today, not provably the reviewed one)'
     tier = fields.get('build_tier', entry.get('build_tier'))
     return fields, f'attested={attested} immutable={immutable} tier={tier}{note}'
@@ -236,8 +244,8 @@ def cmd_apply(index_path, patch_path):
             if key not in PATCH_FIELDS:
                 continue
             if key == 'build_tier':
-                if not (entry.get('build_tier') == 'verified' and value == 'unverified'):
-                    continue  # never raise a badge, never touch a tier that is not being downgraded
+                if TIER_RANK.get(value, 99) >= TIER_RANK.get(entry.get('build_tier'), 0):
+                    continue  # never raise a badge, and an unknown value is never written
             elif key == 'attestation_checked_at':
                 if not any(k in fields for k in INTEGRITY_FIELDS) or had_digest:
                     continue  # only together with a fresh integrity check, never over an existing one

@@ -952,20 +952,21 @@ jobs:
           echo "attested=$ATTESTED" >> "$GITHUB_OUTPUT"
           echo "immutable=$IMMUTABLE" >> "$GITHUB_OUTPUT"
 
-          # "Verified build" needs BOTH signed build provenance and an immutable release.
-          # Anything else is still accepted, but listed as Unverified.
+          # Three badges (ARCHITECTURE section 5.4). "Verified build" = signed build provenance AND an immutable
+          # release; "Attested build" = signed build provenance, mutable release; "Unverified" = no valid
+          # attestation (an immutable release alone proves nothing about the source). All are accepted.
           if [ "$ATTESTED" = "true" ] && [ "$IMMUTABLE" = "true" ]; then
             echo "tier=verified" >> "$GITHUB_OUTPUT"
             echo "message=Verified build: the .phar has a valid SLSA attestation from axolotl-pm/pmmp-plugin-actions and the release is immutable, so the file cannot be replaced after review." >> "$GITHUB_OUTPUT"
           elif [ "$ATTESTED" = "true" ]; then
-            echo "tier=unverified" >> "$GITHUB_OUTPUT"
-            echo "message=The .phar has a valid SLSA attestation, but the release is not immutable, so you could still replace the file after review. It will be listed as Unverified. To get Verified build, enable immutable releases and publish a new release (see CONTRIBUTING.md, Immutable releases)." >> "$GITHUB_OUTPUT"
+            echo "tier=attested" >> "$GITHUB_OUTPUT"
+            echo "message=The .phar has a valid SLSA attestation, but the release is not immutable, so the file could still be replaced after review. It will be listed as Attested build (the registry checks the file every 6 hours and pulls the plugin if it changes). To get Verified build, enable immutable releases and publish a new release (see CONTRIBUTING.md, Immutable releases)." >> "$GITHUB_OUTPUT"
           elif [ "$IMMUTABLE" = "true" ]; then
             echo "tier=unverified" >> "$GITHUB_OUTPUT"
-            echo "message=The release is immutable, but the .phar has no valid SLSA attestation. It will be listed as Unverified. For Verified build, build with pmmp-plugin-actions and attest: true." >> "$GITHUB_OUTPUT"
+            echo "message=The release is immutable, but the .phar has no valid SLSA attestation, so nothing shows it matches the source code. It will be listed as Unverified. For Attested build, build with pmmp-plugin-actions and attest: true (and keep the immutable release for Verified build)." >> "$GITHUB_OUTPUT"
           else
             echo "tier=unverified" >> "$GITHUB_OUTPUT"
-            echo "message=No valid SLSA attestation and the release is not immutable. It will be listed as Unverified. For Verified build, use pmmp-plugin-actions with attest: true and enable immutable releases (see CONTRIBUTING.md)." >> "$GITHUB_OUTPUT"
+            echo "message=No valid SLSA attestation and the release is not immutable. It will be listed as Unverified. For Attested build, use pmmp-plugin-actions with attest: true; for Verified build, also enable immutable releases (see CONTRIBUTING.md)." >> "$GITHUB_OUTPUT"
           fi
 
       # ── PHP security scan of the submitted plugin ─────────────────────────

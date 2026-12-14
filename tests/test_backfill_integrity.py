@@ -105,14 +105,33 @@ class Compute(unittest.TestCase):
         self.assertEqual(patch['repo_id'], 5)
         self.assertFalse(any('/repos/o/old' in c for c in self.f.calls))
 
-    def test_verified_but_mutable_is_downgraded_never_raised(self):
+    def test_tier_for_the_three_combinations(self):
+        self.assertEqual(bf.tier_for(True, True), 'verified')
+        self.assertEqual(bf.tier_for(True, False), 'attested')
+        self.assertEqual(bf.tier_for(False, True), 'unverified')  # immutable alone proves nothing about the source
+        self.assertEqual(bf.tier_for(False, False), 'unverified')
+
+    def test_verified_but_mutable_drops_to_attested(self):
         self.world('d', immutable=False)
         patch, status = bf.check_entry(entry('d'), NOW)
-        self.assertEqual((patch['immutable'], patch['build_tier']), (False, 'unverified'))
+        self.assertEqual((patch['attested'], patch['immutable'], patch['build_tier']), (True, False, 'attested'))
         self.assertIn('mutable', status)
+
+    def test_verified_whose_attestation_no_longer_verifies_drops_to_unverified(self):
+        self.world('e1')
+        self.f.attested = False
+        patch, _ = bf.check_entry(entry('e1'), NOW)
+        self.assertEqual((patch['attested'], patch['build_tier']), (False, 'unverified'))
+
+    def test_a_tier_is_never_raised(self):
         self.world('e')
         patch, _ = bf.check_entry(entry('e', build_tier='unverified'), NOW)
         self.assertNotIn('build_tier', patch)  # attested + immutable, but an unverified entry is never raised
+        patch, _ = bf.check_entry(entry('e', build_tier='attested'), NOW)
+        self.assertNotIn('build_tier', patch)  # both conditions hold, but attested -> verified needs a new approval
+        self.world('e2', immutable=False)
+        patch, _ = bf.check_entry(entry('e2', build_tier='attested'), NOW)
+        self.assertNotIn('build_tier', patch)  # already as low as its facts allow
 
     def test_a_digest_that_differs_from_the_api_is_not_recorded_but_the_repo_id_still_is(self):
         self.world('f', digest='sha256:' + '0' * 64)
@@ -182,12 +201,20 @@ class Apply(unittest.TestCase):
         self.assertEqual((n, out['o/c']['repo_id'], out['o/c']['attestation_checked_at']), (1, 4, '2026-01-01T00:00:00Z'))
 
     def test_build_tier_only_ever_drops(self):
-        verified, unverified = entry('d'), entry('e', build_tier='unverified')
-        n, out = self.apply([verified, unverified], {
-            'o/d': self.patch(verified, attested=True, immutable=False, asset_digest=SHA, build_tier='unverified', attestation_checked_at=NOW),
-            'o/e': self.patch(unverified, attested=True, immutable=True, asset_digest=SHA, build_tier='verified', attestation_checked_at=NOW)})
-        self.assertEqual(out['o/d']['build_tier'], 'unverified')
-        self.assertEqual(out['o/e']['build_tier'], 'unverified')
+        verified, attested, unverified = entry('d'), entry('e', build_tier='attested'), entry('u', build_tier='unverified')
+        facts = dict(attested=True, immutable=True, asset_digest=SHA, attestation_checked_at=NOW)
+        n, out = self.apply([verified, attested, unverified], {
+            'o/d': self.patch(verified, build_tier='attested', **facts),         # verified -> attested: applied
+            'o/e': self.patch(attested, build_tier='verified', **facts),         # attested -> verified: refused
+            'o/u': self.patch(unverified, build_tier='attested', **facts)})      # unverified -> attested: refused
+        self.assertEqual(out['o/d']['build_tier'], 'attested')
+        self.assertEqual(out['o/e']['build_tier'], 'attested')
+        self.assertEqual(out['o/u']['build_tier'], 'unverified')
+
+    def test_an_unknown_tier_in_a_patch_is_never_written(self):
+        e = entry('t')
+        n, out = self.apply([e], {'o/t': self.patch(e, build_tier='platinum', attested=True, immutable=False, asset_digest=SHA)})
+        self.assertEqual(out['o/t']['build_tier'], 'verified')
 
     def test_an_entry_that_changed_meanwhile_is_skipped_and_new_entries_survive(self):
         e = entry('f')
