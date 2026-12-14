@@ -153,7 +153,7 @@ Maintainers can mark plugins as "featured" by adding the `featured` label to the
 
 To be listed in the registry, a plugin must:
 
-- Be for **PocketMine-MP**
+- Be for **Axolotl-PM**
 - Be in a **public** GitHub repository
 - Have a valid **`plugin.yml`** in the repository root
 - Have at least one **GitHub Release** with a **`.phar`** file

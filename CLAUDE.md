@@ -1,6 +1,6 @@
 # Project instructions for Claude Code
 
-This is the "plugin-registry" project — a fully GitHub-native PocketMine-MP plugin
+This is the "plugin-registry" project — a fully GitHub-native Axolotl-PM plugin
 registry that replaces Poggit using only free GitHub features (Actions, Releases, Pages, API).
 
 **Key principle**: No external authentication. The frontend is a read-only data viewer.
@@ -24,4 +24,4 @@ Rules:
   phase's checklist. Don't pull in later-phase work even if it seems
   convenient to bundle in.
 - Before marking a phase's checklist item done, re-read ARCHITECTURE.md §6
-  (security model) if the item touches auth, tokens, or Actions workflows.
+  (security model) if the item touches auth, tokens, or Actions workflows.

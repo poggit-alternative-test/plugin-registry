@@ -1,7 +1,7 @@
 # Axolotl Plugin Repository — Architecture & Project Brief
 
 > This document is the complete architecture reference for the **Axolotl Plugin
-> Repository** project: a PocketMine-MP plugin registry that runs entirely on
+> Repository** project: a plugin registry for **Axolotl-PM** that runs entirely on
 > free GitHub features (Actions, Releases, Pages, API) as a GitHub-native
 > alternative to Poggit.
 
@@ -13,7 +13,7 @@
 
 ## 1. Project goals
 
-Build a PocketMine-MP plugin registry that:
+Build a plugin registry for **Axolotl-PM** that:
 
 1. **Requires no paid server/backend** — entirely GitHub Pages + GitHub Actions + GitHub API.
 2. **Requires no external authentication** — fully GitHub-native. Developers submit via fork+PR, no login required.
@@ -26,6 +26,7 @@ Build a PocketMine-MP plugin registry that:
 These decisions were reached after extensive discussion — treat them as
 **constraints**, not suggestions:
 
+- **Scope is Axolotl-PM plugins only.** PocketMine-MP plugins often run on Axolotl-PM, but since PocketMine-MP was archived there are many forks, and the registry deliberately narrows its focus to Axolotl-PM instead of trying to support all of them. User-facing copy, docs and (once defined) validation rules talk about Axolotl-PM, not PocketMine-MP. What exactly counts as an Axolotl-PM plugin (API version range, `plugin.yml` fields) is **not decided yet**: see the open items in ROADMAP.
 - **Option A is chosen**: the system does **not** provide its own build service (unlike Poggit-CI). If a developer's plugin repo has no `.phar` in GitHub Releases yet, submission is automatically rejected with a message pointing to CI setup (see §7).
 - **Only public repositories** are eligible for registration. Private repos are filtered out at query level (`is:public`).
 - **No external authentication required** — this is a fully GitHub-native system. Developers submit via fork+PR, which provides authentication via their GitHub account.
@@ -43,7 +44,7 @@ The project is split across repos with clearly separated responsibilities:
 | Repo | Purpose |
 |---|---|
 | `axolotl-pm/plugin-registry` | The "database" — submissions via PR, workflow validation, auto-generated index JSON, deployed to GitHub Pages |
-| `axolotl-pm/pmmp-plugin-actions` (already exists) | Reusable workflows for building/releasing PocketMine-MP plugins, used by plugin developers |
+| `axolotl-pm/pmmp-plugin-actions` (already exists) | Reusable workflows for building/releasing Axolotl-PM plugins, used by plugin developers |
 | Individual plugin repos (owned by each developer, outside the Axolotl org) | Plugin source + `plugin.yml` + GitHub Releases containing the `.phar` |
 
 > **Current test deployment (temporary)**: until the project moves to the `axolotl-pm` org, the registry runs under `poggit-alternative-test`:
@@ -125,7 +126,7 @@ Frontend (plugin-registry GitHub Pages):
 
 ## 5. Data schemas
 
-### 5.1 `plugin.yml` (standard PocketMine-MP file, primary source of truth)
+### 5.1 `plugin.yml` (standard PocketMine-style file, primary source of truth)
 
 Fields that MUST be read automatically (never ask the developer to re-enter these manually):
 `name`, `version`, `api` (PM API version), `main`, `author`/`authors`, `description`.
@@ -262,4 +263,4 @@ Note: Submission validation labels are posted as PR comments, not as GitHub labe
 - **Styling**: **Tailwind CSS**.
 - **Hosting**: GitHub Pages (static export from Vite build, served from the registry repo).
 - **CI/build**: GitHub Actions for both the site build/deploy and the registry validation/index workflows.
-- **Authentication**: None (fully GitHub-native via fork+PR submission).
+- **Authentication**: None (fully GitHub-native via fork+PR submission).
