@@ -2,12 +2,20 @@
 # Copy this file and rename it to your plugin's owner-repo format
 # e.g., if your repo is https://github.com/john/my-plugin
 # rename this file to: john-my-plugin.yaml
+#
+# One plugin per pull request. This file is deleted again after your plugin is approved.
+# To publish a NEW VERSION later, open a new PR with a new file like this one: the entry is updated,
+# and category / extra_categories / subcategories are replaced by what the new file says, so repeat
+# the ones you want to keep. See CONTRIBUTING.md.
 
 # Required
 repo_url: https://github.com/owner/plugin-name
-category: economy
+category: economy   # your MAIN category: one id from data/taxonomy.json
 
 # Optional
+extra_categories: [gameplay]   # up to 2 more categories, if the plugin really spans several areas
+subcategories: [shops, crates] # up to 5; each must belong to category or to one of extra_categories
+                               # (shops is an Economy subcategory, crates a Gameplay one)
 icon_path: assets/icon.png
 
 # Optional - keywords for search (max 10)
