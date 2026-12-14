@@ -105,7 +105,7 @@ If a value is wrong, validation fails and says why, for example: *subcategory "c
    - Security scan (Semgrep PHP analysis)
 
 2. **Security report** — A report is posted as a PR comment with:
-   - Verified build check: signed build provenance and immutable release, each yes or no
+   - Build check: signed build provenance and immutable release, each yes or no, and the badge you would get
    - PHP security findings (errors block approval)
 
 3. **Maintainer review** — A maintainer reviews and adds the `approved` label
@@ -209,16 +209,19 @@ To be listed in the registry, a plugin must:
 - Have a valid **`plugin.yml`** in the repository root
 - Have at least one **GitHub Release** with a **`.phar`** file
 
-There is no requirement that the `.phar` be built in any particular way or that your releases are immutable. Plugins that meet **both** conditions below receive a "Verified build" badge. All other plugins are still listed, with an "Unverified" badge.
+There is no requirement that the `.phar` be built in any particular way or that your releases are immutable. Your plugin is listed whatever its badge; the badge only says how much can be proven about the file people download (see below).
 
 ---
 
 ## Build tiers (automatically determined)
 
-| Badge | Requirement |
-|-------|-------------|
-| **Verified build** | **Both:** built with `pmmp-plugin-actions` + `attest: true` (valid SLSA attestation) **and** published as an [immutable release](#immutable-releases) |
-| **Unverified** | Anything else: no valid SLSA attestation, or a release that can still be changed |
+| Badge | Requirement | What it tells people |
+|-------|-------------|----------------------|
+| **Verified build** | **Both:** built with `pmmp-plugin-actions` + `attest: true` (valid SLSA attestation) **and** published as an [immutable release](#immutable-releases) | The file was built from the repository's code, and GitHub guarantees it cannot be replaced afterwards |
+| **Attested build** | A valid SLSA attestation, but the release is **not** immutable | The file was built from the repository's code, but you could still replace it. The registry checks the file every 6 hours and takes the plugin offline if it changed; that detects a change, it does not prevent it, so someone who downloads in between could get a changed file. The plugin page shows how long ago the file was last checked |
+| **Unverified** | No valid SLSA attestation (an immutable release alone is not enough: nothing would show the file matches the source) | No proof of where the file came from. People are told to review the source |
+
+The **easiest first step** is `attest: true` in `pmmp-plugin-actions`: it already gets you from Unverified to **Attested build**. Enabling immutable releases then takes you to **Verified build**.
 
 Note: `github-actions[bot]` is not treated as a trust signal because it can be impersonated by anyone. Only SLSA attestation provides cryptographic proof of build origin.
 
@@ -226,7 +229,7 @@ Note: `github-actions[bot]` is not treated as a trust signal because it can be i
 
 ## Immutable releases
 
-An attestation proves where a `.phar` was built, but not that it stays the same. Without immutability, the owner of a repository could delete the asset after a maintainer reviewed it and upload a different file under the same tag. Immutable releases close that gap: once a release is published, GitHub locks its tag and assets so they cannot be changed or deleted. That is why "Verified build" requires one.
+An attestation proves where a `.phar` was built, but not that it stays the same. Without immutability, the owner of a repository could delete the asset after a maintainer reviewed it and upload a different file under the same tag. Immutable releases close that gap: once a release is published, GitHub locks its tag and assets so they cannot be changed or deleted. That is why "Verified build" requires one, and why a plugin without it gets "Attested build" at most.
 
 ### Turn it on
 
@@ -249,7 +252,7 @@ This succeeds only for an immutable release whose file matches GitHub's signed r
 
 ### Not using it?
 
-Your plugin is still accepted and listed as **Unverified**. The plugin page tells visitors which condition is missing.
+Your plugin is still accepted. With a valid attestation it is listed as **Attested build**; without one, as **Unverified**. The plugin page tells visitors what is missing and, for Attested build, how recently the registry checked that the file is unchanged.
 
 ---
 

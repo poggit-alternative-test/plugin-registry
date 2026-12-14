@@ -173,6 +173,18 @@ Site:
 - [ ] Site: use `repo_url` (never `id`) for the GitHub link, the releases link, the README and the icon; show the `repo-changed` reason; mock data with a renamed repository.
 - [x] Docs: a short "Renaming your repository" section in `CONTRIBUTING.md`.
 
+## Phase 13 — Three badges: Verified, Attested, Unverified
+
+**Goal**: a plugin whose `.phar` has a valid attestation but whose release is mutable is labelled "Attested build", not "Unverified"; "Verified build" keeps meaning the full guarantee. Design: ARCHITECTURE §2 and §5.4 ("What each badge promises"). Re-read §6 before touching any workflow here.
+
+- [x] Schema: `build_tier` enum becomes `verified`, `attested`, `unverified` (no `null`).
+- [x] `approve-pr.yml`: `verified` when attested and immutable, `attested` when only attested, else `unverified`.
+- [x] `scripts/backfill_integrity.py`: downgrade order verified -> attested -> unverified (an entry stored as `verified` without both conditions becomes `attested`, or `unverified` if the attestation no longer verifies); never raise a tier; update its tests.
+- [x] `validate-pr.yml` and `post-security-report.yml`: the message and the report line say which badge the submitter will get and what is missing for the next one.
+- [x] `sync-index.yml`: no logic change (it never touches the tier); check that comments and the `asset-changed` behaviour read correctly for "Attested".
+- [x] Site: `effectiveTier` returns three tiers (a stored `verified` without `immutable === true` shows as Attested); a badge variant for Attested; the plugin page text for Attested says the file can still be replaced, that the registry checks every 6 hours and pulls the plugin if it changes, and shows how long ago it was last checked (`last_synced_at`); About page; mock data covering all three.
+- [x] Docs: the "Build tiers" table in `CONTRIBUTING.md`, the "Immutable releases" section (what you get without it), and the `submissions/` text if it mentions the badges.
+
 ---
 
 ## Explicitly out of scope for this roadmap
