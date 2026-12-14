@@ -137,9 +137,25 @@
     },
 
     "build_tier": {
-      "type": "string",
+      "type": ["string", "null"],
       "enum": ["verified", "unverified", null],
-      "description": "Badge tier: 'verified' = has valid SLSA attestation from pmmp-plugin-actions; 'unverified' = no valid attestation (may be CI-built without attestation, manual upload, or unavailable); null = unknown/not checked."
+      "description": "Badge tier, set at approval: 'verified' = valid SLSA attestation from pmmp-plugin-actions AND an immutable release (attested and immutable are both true); 'unverified' = anything else (no valid attestation, a mutable release, manual upload, ...); null = unknown/not checked. Never raised by the sync workflow."
+    },
+
+    "attested": {
+      "type": ["boolean", "null"],
+      "description": "True if the approved .phar had a valid SLSA attestation from pmmp-plugin-actions when it was approved. Null for entries approved before release-integrity checks existed. Set by the approval workflow only."
+    },
+
+    "immutable": {
+      "type": ["boolean", "null"],
+      "description": "True if the approved release was a GitHub immutable release when approved: the API reported immutable and 'gh release verify-asset' passed. Null for entries approved before release-integrity checks existed. Set by the approval workflow only."
+    },
+
+    "asset_digest": {
+      "type": ["string", "null"],
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256 of the approved .phar, recorded at approval. The sync workflow compares it with the asset's current digest and takes the entry offline if they differ. Null for entries approved before release-integrity checks existed."
     },
 
     "attestation_checked_at": {
@@ -162,7 +178,13 @@
 
     "unavailable": {
       "type": "boolean",
-      "description": "True if the plugin's repo went private, its release was removed, or the .phar asset is otherwise inaccessible. Plugin remains in the index as unavailable rather than being silently dropped."
+      "description": "True if the plugin's repo went private, its release was removed, the .phar asset is otherwise inaccessible, or the approved .phar no longer matches asset_digest. Plugin remains in the index as unavailable rather than being silently dropped."
+    },
+
+    "unavailable_reason": {
+      "type": ["string", "null"],
+      "enum": ["repo-missing", "release-missing", "asset-changed", null],
+      "description": "Why unavailable is true; null when it is false. 'asset-changed' means the approved .phar's digest differs from asset_digest (or the release stopped being immutable) and a maintainer must review it again."
     },
 
     "featured": {
