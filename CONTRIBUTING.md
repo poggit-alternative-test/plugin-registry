@@ -158,6 +158,20 @@ Maintainers can mark plugins as "featured" by adding the `featured` label to the
 
 ---
 
+## Renaming or moving your repository
+
+You can rename your repository, rename your GitHub account, or transfer the repository to another owner. **You don't have to do anything.**
+
+The registry identifies a plugin by GitHub's own numeric repository id, which never changes, not by its name. About every 6 hours it checks the repository by that id, and if the name changed it follows: the download link, the GitHub link, the README and the icon switch to the new name. Your plugin page keeps its address (`/plugins/owner/repo` with the name it was approved under) and also opens under the new name, and search finds the new name.
+
+- **Submitting a new version after a rename:** use the new repository URL in your submission as usual. It updates your existing entry instead of creating a second one.
+- **Your releases** are not affected by a rename. The file the registry approved must still be there under the same tag, unchanged; if it changed, the plugin is marked "Unavailable" until a maintainer checks it (see [Immutable releases](#immutable-releases)).
+- **If somebody else takes your old name:** the registry never looks at the old name, so their repository cannot replace your plugin. A submission under that old name is refused with a message saying the name now belongs to a different repository; a maintainer decides what to do.
+- **If you delete the repository and create a new one with the same name,** it is a different repository to GitHub (a new id), so the registry does not treat it as yours. The plugin is marked "Unavailable"; open a [removal request](#removing-your-plugin) and submit the new repository.
+- **Plugins approved before this tracking existed** are still found by name until a maintainer records their repository id. If one shows as "Unavailable" after a rename, ask a maintainer.
+
+---
+
 ## Removing your plugin
 
 You can take your plugin out of the registry at any time, and so can a maintainer (for example for a security problem).
@@ -172,7 +186,7 @@ You can take your plugin out of the registry at any time, and so can a maintaine
 3. Validation checks that the plugin is in the registry and tells the maintainer who is asking.
 4. A maintainer adds the `approved` label. The plugin is then removed from the index automatically, and the request file is deleted again.
 
-**Who can ask.** If the repository is under your own GitHub account (your login is the owner in `repo_url`), the check recognizes you. If it belongs to an organization, or you are a collaborator, GitHub does not let the registry check your access, so the maintainer will ask you to confirm in the pull request before approving. This is normal, not an error.
+**Who can ask.** If the repository is under your own GitHub account (your login is the owner of the registered repository), the check recognizes you, even if you renamed the repository since. If it belongs to an organization, you are a collaborator, or the repository no longer exists, the registry cannot check who you are, so the maintainer will ask you to confirm in the pull request before approving. This is normal, not an error.
 
 **What removal does and does not do**
 - Your repository and your releases are not touched, only the registry's entry is removed.

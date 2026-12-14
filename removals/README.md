@@ -28,9 +28,13 @@ No other fields are accepted.
 
 ## Who is asking
 
-If your GitHub login is the owner of `repo_url` (a repository under your own account), the check recognizes you
-and says so. For anything else (a repository owned by an organization, or you are a collaborator) GitHub does not
-let the registry check your access, so the check does **not** fail, it tells the maintainer to confirm that you
-control the plugin before approving. Expect the maintainer to ask you in the pull request.
+If your GitHub login is the owner of the plugin's registered repository (a repository under your own account), the
+check recognizes you and says so. The repository is identified by GitHub's own repository id, not by the name in the
+request, so a repository you renamed is still found under its new name (or its old one).
+
+For anything else the check does **not** fail, it tells the maintainer to confirm that you control the plugin before
+approving. That covers a repository owned by an organization, a collaborator (GitHub does not let the registry check
+your access), and a repository that no longer exists (nobody can be checked against it). Expect the maintainer to ask
+you in the pull request.
 
 This file (`README.md`) is not a request and is never removed.

@@ -117,7 +117,7 @@ These require a human logged into GitHub — Claude cannot do these for you:
 - [ ] `approve-pr` does not re-run the permission check or the Semgrep scan despite Phase 3 saying it re-runs the Phase 2 checks; re-submission does not update `name` (it now updates `category`, `extra_categories` and `subcategories`, Phase 10).
 - [ ] `sync-index` marks entries `unavailable` on transient API errors (rate limit / 5xx), and its result order changes every run (`as_completed`), causing noisy diffs. `sync-index`, `approve-pr` and `featured-monitor` all push to `data/index.json` without rebasing.
 - [ ] `download_total` sums all stable releases instead of only the tags in `all_tags` (ARCHITECTURE §5.3 says "submitted"); `approve-pr` excludes `nightly` tags from it while `sync-index` does not.
-- [ ] `schema/plugin-entry.schema.json` is not used by any workflow, and `build_tier` is declared `type: string` while its `enum` allows `null` (covered by Phase 9).
+- [ ] `schema/plugin-entry.schema.json` is not used by any workflow (`build_tier` is now `verified` or `unverified` only: the stale `null` is gone).
 - [ ] ARCHITECTURE §6.5 said attestation is re-verified on every sync while §2 forbids sync from changing `build_tier`; resolved in §5.4 (digest comparison, downgrade-only), to be implemented in Phase 9.
 - [ ] `featured-monitor` on `pull_request` events from forks gets a read-only token; the label path may still fail with 403 (needs a design decision, e.g. maintainer-triggered `workflow_dispatch`).
 
@@ -164,14 +164,14 @@ Site:
 
 **Goal**: a renamed or transferred repository is followed automatically, and a stranger taking over an old name cannot replace an approved plugin. Design: ARCHITECTURE §5.7. Re-read §6 before touching any workflow here; this phase changes the "sync never modifies `download_url`" rule in a scoped way.
 
-- [ ] Schema: `repo_id` (integer, minimum 1, optional) and `repo-changed` in the `unavailable_reason` enum.
-- [ ] `approve-pr.yml`: record `repo_id` (the repository info is already fetched for fork detection); match an existing entry by `repo_id` then `id` (so a renamed repository updates the entry instead of duplicating it); reject the same `id` with a different `repo_id`.
-- [ ] `validate-pr.yml`: the same two messages, using the base branch's index.
-- [ ] `sync-index.yml`: look up by `repo_id`; follow a rename (`repo_url`, and `download_url` only if the asset's digest still matches); 404 -> `repo-missing`; for entries without `repo_id`, `created_at` after `approved_at` -> `repo-changed`.
-- [ ] Backfill: record `repo_id` for old entries, refusing when the repository was created after approval.
-- [ ] `scripts/removal.py`: find an entry by `id` or by the current `repo_url`.
+- [x] Schema: `repo_id` (integer, minimum 1, optional) and `repo-changed` in the `unavailable_reason` enum.
+- [x] `approve-pr.yml`: record `repo_id` (the repository info is already fetched for fork detection); match an existing entry by `repo_id` then `id` (so a renamed repository updates the entry instead of duplicating it); reject the same `id` with a different `repo_id`.
+- [x] `validate-pr.yml`: the same two messages, using the base branch's index.
+- [x] `sync-index.yml`: look up by `repo_id`; follow a rename (`repo_url`, and `download_url` only if the asset's digest still matches); 404 -> `repo-missing`; for entries without `repo_id`, `created_at` after `approved_at` -> `repo-changed`.
+- [x] Backfill: record `repo_id` for old entries, refusing when the repository was created after approval.
+- [x] `scripts/removal.py`: find an entry by `id` or by the current `repo_url`; decide who owns the repository from `repo_id`, not from the name typed (found while doing this: an account rename lets a newcomer pass "login equals owner in the URL").
 - [ ] Site: use `repo_url` (never `id`) for the GitHub link, the releases link, the README and the icon; show the `repo-changed` reason; mock data with a renamed repository.
-- [ ] Docs: a short "Renaming your repository" section in `CONTRIBUTING.md`.
+- [x] Docs: a short "Renaming your repository" section in `CONTRIBUTING.md`.
 
 ---
 
