@@ -32,9 +32,9 @@ These decisions were reached after extensive discussion — treat them as
 - **No external authentication required** — this is a fully GitHub-native system. Developers submit via fork+PR, which provides authentication via their GitHub account.
 - **Submissions come in as a fork + Pull Request** with a YAML file in `submissions/`, not a direct PR to the registry repo.
 - **Approval is always manual**, done by a maintainer adding the `approved` label to the PR — there is no auto-merge path of any kind. The auto-approve workflow merges the PR upon label addition.
-- **Attestation (SLSA build provenance) is a bonus, not a requirement.** Plugins built via `axolotl-pm/pmmp-plugin-actions` with `attest: true` get a "Verified build" badge. Other plugins remain eligible but are marked "Unverified".
+- **Attestation (SLSA build provenance) is a bonus, not a requirement, and "Verified build" also requires an immutable release.** A plugin gets the "Verified build" badge only when, at approval time, (1) its `.phar` has a valid SLSA attestation from `axolotl-pm/pmmp-plugin-actions` **and** (2) the approved release is a GitHub *immutable release*. Anything else stays eligible but is marked "Unverified". Why: attestation proves where a file came from, but without immutability the owner can swap the `.phar` after a maintainer reviewed it. See §5.4.
 - **The registry index is generated periodically by a scheduled Action**, not queried live per site visitor (this avoids the 60 req/hour GitHub API rate limit for unauthenticated client-side calls).
-- **Sync workflow updates specific fields only**: `download_count`, `download_total`, `icon_path`, `icon_url`, `stargazers_count`, `unavailable`, `last_synced_at`. Fields that reflect approval-time state (`tag`, `version`, `download_url`, `build_tier`, `attestation_checked_at`, `all_tags`, `dev_build`) are never updated by sync.
+- **Sync workflow updates specific fields only**: `download_count`, `download_total`, `icon_path`, `icon_url`, `stargazers_count`, `unavailable`, `last_synced_at`. Fields that reflect approval-time state (`tag`, `version`, `download_url`, `build_tier`, `attestation_checked_at`, `all_tags`, `dev_build`, `attested`, `immutable`, `asset_digest`) are never updated by sync. Sync may only *downgrade* an entry (take it offline with `unavailable_reason`, see §5.4); it never upgrades a badge.
 - **Icon resolution is a three-tier fallback**: (1) developer-submitted `icon_path` is used if provided; (2) if `icon_path` is null/blank, check for `icon.png`; (3) if that returns 404, check for `assets/icon.png`; (4) if all fail, null (frontend uses default). `icon_url` in the index always reflects the highest-priority available tier. The raw.githubusercontent.com URL uses the literal `HEAD` segment (e.g. `/owner/repo/HEAD/assets/icon.png`); GitHub resolves this server-side to the current default branch, so no separate API call to look up the default branch is needed.
 
 ## 3. Repository structure
@@ -162,10 +162,14 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
   "download_total": 5678,
   "stargazers_count": 42,
   "build_tier": "verified",
+  "attested": true,
+  "immutable": true,
+  "asset_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "attestation_checked_at": "2026-08-12T00:00:00Z",
   "approved_at": "2026-08-01T00:00:00Z",
   "last_synced_at": "2026-08-12T00:00:00Z",
   "unavailable": false,
+  "unavailable_reason": null,
   "all_tags": ["v1.2.0", "v1.1.0"],
   "dev_build": null,
   "featured": false,
@@ -182,12 +186,12 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 - `download_total` — cumulative downloads across all stable releases (see the note below on how this differs from "submitted" releases)
 - `icon_path`, `icon_url` — re-resolved per 3-tier fallback
 - `stargazers_count` — from GitHub API
-- `unavailable` — marked true if repo/release inaccessible
+- `unavailable` / `unavailable_reason` — marked true if repo/release inaccessible (`repo-missing`, `release-missing`) or if the approved asset's digest no longer matches (`asset-changed`, §5.4)
 - `last_synced_at` — timestamp of last sync
 
 **Fields NOT modified by sync workflow** (reflect approval-time state):
 - `tag`, `version`, `download_url` — reflect version at approval time
-- `build_tier`, `attestation_checked_at` — reflect attestation at approval time
+- `build_tier`, `attested`, `immutable`, `asset_digest`, `attestation_checked_at` — reflect attestation, release immutability and the file's sha256 at approval time
 - `all_tags`, `dev_build` — managed by approval workflow only
 - `approved_at` — never changes after first approval
 
@@ -197,7 +201,30 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 
 > **Implementation note**: sync calls `GET /repos/{owner}/{repo}/releases?per_page=100` once per plugin and derives both `download_count` and `download_total` from that list. `/releases/tags/{tag}` is only an extra request when the approved tag is not within the newest 100 releases. A missing approved release/asset marks the entry `unavailable`.
 
-`build_tier` is one of: `"verified"` (has valid SLSA attestation from pmmp-plugin-actions), `"unverified"` (no valid attestation — CI-built without attestation, manual upload, etc.), or `null` (unknown / release unavailable). Note: `github-actions[bot]` is not a trust signal because it can be impersonated by anyone — only SLSA attestation provides cryptographic proof of build origin. `icon_path` is the developer-submitted path or `null`; `icon_url` uses `HEAD` in place of a branch name so GitHub resolves it server-side to the current default branch — no API call to look up the branch is needed. If neither the submitted path nor `icon.png` nor `assets/icon.png` resolves, the registry's own default icon (constant TBD) is used. `unavailable: true` may be set by the sync workflow when a repo or release becomes inaccessible rather than silently dropping the entry. `all_tags` tracks all stable release tags that have been submitted (newest first), used for cumulative download counting.
+`build_tier` is one of: `"verified"` (valid SLSA attestation from pmmp-plugin-actions **and** an immutable release, i.e. `attested` and `immutable` are both `true`), `"unverified"` (anything else — no valid attestation, a mutable release, manual upload, etc.), or `null` (unknown / release unavailable). `attested`, `immutable` and `asset_digest` are stored separately so the site can say *why* an entry is unverified. Note: `github-actions[bot]` is not a trust signal because it can be impersonated by anyone — only SLSA attestation provides cryptographic proof of build origin. `icon_path` is the developer-submitted path or `null`; `icon_url` uses `HEAD` in place of a branch name so GitHub resolves it server-side to the current default branch — no API call to look up the branch is needed. If neither the submitted path nor `icon.png` nor `assets/icon.png` resolves, the registry's own default icon (constant TBD) is used. `unavailable: true` may be set by the sync workflow when a repo or release becomes inaccessible rather than silently dropping the entry. `all_tags` tracks all stable release tags that have been submitted (newest first), used for cumulative download counting.
+
+### 5.4 Release integrity (immutable releases + asset digest)
+
+**Problem.** "Verified build" must mean the file a maintainer reviewed is the file users download. A SLSA attestation only says where a `.phar` was built; if the release is mutable its owner can later delete the asset and upload a different one under the same tag, and the registry would keep showing the badge.
+
+**Immutable releases** (a GitHub feature the repo owner turns on in the repository or organization settings) lock a *published* release: its tag and assets cannot be changed or deleted. It applies only to releases published after the setting was enabled, and assets must be attached before publishing (create the release as a draft, upload, then publish). The Releases API exposes it as `immutable: true` on the release object, and every asset has a `digest` (`sha256:...`).
+
+**At approval** (`approve-pr`, same read-only checks as validation, never executing plugin code):
+1. Read `immutable` from the approved release (API boolean).
+2. Verify the SLSA attestation as today. Store the result as `attested`.
+3. Compute the sha256 of the downloaded `.phar` (the workflow already does this for the attestation check). If the API also returns an asset `digest`, they must agree, otherwise reject. Store as `asset_digest`.
+4. Run `gh release verify-asset <tag> <phar>` (needs a recent `gh`) on the downloaded file. This checks GitHub's own signed release attestation, which exists only for immutable releases, so the API boolean is not trusted alone. The stored `immutable` is `true` only when the API boolean is true **and** this command succeeds.
+5. `build_tier = "verified"` only when `attested` and `immutable` are both true. A release that is not immutable is still accepted, as "Unverified".
+
+**At every sync** (no `.phar` download, no extra API calls: the release list is already fetched):
+- Compare the approved asset's current API `digest` with `asset_digest`. A SLSA attestation is bound to the file's digest, so an unchanged digest means the attestation recorded at approval still holds; this is how §6 layer 5 ("re-verified on every sync") is satisfied without re-downloading anything.
+- Different digest, or `immutable` was true at approval and is not now: set `unavailable: true` and `unavailable_reason: "asset-changed"`. The site shows the plugin as unavailable and its download button is disabled. A maintainer reviews it again; re-approval writes a new `asset_digest`.
+- Sync never raises `build_tier`, `attested` or `immutable`. Upgrading requires a new approval.
+- An asset whose API `digest` is null (very old uploads) cannot be compared; the entry is left as is and listed in the sync log.
+
+**What this does not cover.** The owner can still publish a *new* release; that is a different, unapproved version (`tag` is what was approved) and shows up only after a new submission. Repositories that never enabled immutable releases are simply "Unverified" (§7) and are still protected by the digest comparison, but the badge makes no promise about them.
+
+**Dependencies outside this repo.** The recommended build action (`axolotl-pm/pmmp-plugin-actions`) must publish its release in an immutable-friendly way (draft, upload assets, publish) and `CONTRIBUTING.md` must tell developers how to turn the setting on. Entries approved before this change have no `immutable` / `asset_digest`; they stay "Unverified" until a one-time, maintainer-triggered backfill (or re-submission) records them.
 
 ## 6. Security model (defense in depth — 5 layers)
 
@@ -213,15 +240,15 @@ Do not skip or simplify the following layers during implementation:
    - Validation of `plugin.yml`/README is always read-only via the API — never clone-and-execute a developer's repo.
    - Verify submitter has permission to the submitted repository (owner or collaborator).
 4. **Human review**: mandatory, cannot be bypassed by any automated validation. This is the only layer that catches semantic threats (a malicious plugin that passes schema validation).
-5. **Post-publish**: the index published to Pages only ever contains data that has passed sanitization + approval. Attestation (if present) is re-verified on every periodic sync, not just once at approval time.
+5. **Post-publish**: the index published to Pages only ever contains data that has passed sanitization + approval. The approved `.phar` is checked against its stored sha256 on every periodic sync (§5.4); a changed file takes the entry offline until a maintainer reviews it again.
 
 ## 7. Handling plugins without `pmmp-plugin-actions` / without CI
 
 - **Hard requirement**: the repo must have at least one **stable** (non-prerelease) GitHub Release with a `.phar` asset — built by any means (Axolotl's recommended CI, a custom CI, or a manual upload). GitHub's `/releases/latest` endpoint is used to find the candidate release; this specifically excludes pre-releases. Since `pmmp-plugin-actions` marks nightly/development builds as pre-releases, a repo that only has pre-release `.phar` assets does **not** satisfy this requirement and is rejected with guidance to cut a stable release.
 - The system **never builds** anything on a developer's behalf.
 - The badge shown is determined by:
-  - A valid SLSA attestation exists → **"Verified build"**
-  - No valid attestation (CI-built without attestation, manual upload, etc.) → **"Unverified"**
+  - A valid SLSA attestation exists **and** the release is immutable → **"Verified build"**
+  - Anything else (no valid attestation, a mutable release, CI-built without attestation, manual upload, etc.) → **"Unverified"**; the site explains which of the two is missing
 - Note: `github-actions[bot]` is **not** treated as a trust signal because it can be impersonated by anyone. Only SLSA attestation provides cryptographic proof of build origin.
 - If the repo has no stable Release with a `.phar` at submission time → **reject automatically**, with a message pointing to the `pmmp-plugin-actions` template/docs as the fastest path to setting up CI.
 

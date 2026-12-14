@@ -116,13 +116,26 @@ These require a human logged into GitHub — Claude cannot do these for you:
 - [ ] `approve-pr` does not re-run the permission check or the Semgrep scan despite Phase 3 saying it re-runs the Phase 2 checks; re-submission does not update `name`/`category`.
 - [ ] `sync-index` marks entries `unavailable` on transient API errors (rate limit / 5xx), and its result order changes every run (`as_completed`), causing noisy diffs. `sync-index`, `approve-pr` and `featured-monitor` all push to `data/index.json` without rebasing.
 - [ ] `download_total` sums all stable releases instead of only the tags in `all_tags` (ARCHITECTURE §5.3 says "submitted"); `approve-pr` excludes `nightly` tags from it while `sync-index` does not.
-- [ ] `schema/plugin-entry.schema.json` is not used by any workflow, and `build_tier` is declared `type: string` while its `enum` allows `null`.
+- [ ] `schema/plugin-entry.schema.json` is not used by any workflow, and `build_tier` is declared `type: string` while its `enum` allows `null` (covered by Phase 9).
+- [ ] ARCHITECTURE §6.5 said attestation is re-verified on every sync while §2 forbids sync from changing `build_tier`; resolved in §5.4 (digest comparison, downgrade-only), to be implemented in Phase 9.
 - [ ] `featured-monitor` on `pull_request` events from forks gets a read-only token; the label path may still fail with 403 (needs a design decision, e.g. maintainer-triggered `workflow_dispatch`).
 
 Site:
 - [ ] "Last Synced" on the About page is the newest `last_synced_at` in the index, i.e. the last *change*, because sync only commits when something changed.
 - [ ] Styling is mostly inline `style={{}}` + CSS variables, not Tailwind classes as the stack decision says.
 - [ ] `axolotl-pm/pmmp-plugin-actions` is referenced by the site (`ACTIONS_REPO_URL`) and the workflows (signer) — decide when to move/copy it to the final org.
+
+## Phase 9 — Release integrity (immutable releases + asset digest)
+
+**Goal**: "Verified build" means the reviewed `.phar` cannot be swapped later. Design: ARCHITECTURE §5.4. Re-read §6 (security model) before touching any workflow here.
+
+- [ ] Schema: add `attested`, `immutable`, `asset_digest`, `unavailable_reason` to `schema/plugin-entry.schema.json` (optional/nullable so existing entries stay valid; fix `build_tier` `type`/`enum` while there).
+- [ ] `validate-pr.yml` / `post-security-report.yml`: show `attested`, `immutable` and the digest in the report; tell the submitter when a release is mutable and how to enable immutable releases.
+- [ ] `approve-pr.yml`: store `immutable`, `attested`, `asset_digest` (sha256 of the downloaded `.phar`, cross-checked with the API `digest` when present); `immutable` is true only when the API boolean is true **and** `gh release verify-asset` passes; `build_tier = verified` only when `attested` and `immutable` are both true; mutable releases are still accepted as unverified.
+- [ ] `sync-index.yml`: compare the approved asset's `digest` and `immutable`; on mismatch set `unavailable: true` + `unavailable_reason: "asset-changed"`; never raise a badge; list assets without a `digest` in the log.
+- [ ] Backfill workflow for entries approved before this phase (maintainer-triggered `workflow_dispatch`, no automatic upgrade).
+- [ ] Site: badge/detail text that says why a plugin is unverified, and the unavailable reason (`StatusBadge`, plugin detail).
+- [ ] Docs: `CONTRIBUTING.md` section on enabling immutable releases; coordinate the draft → upload → publish flow in `axolotl-pm/pmmp-plugin-actions` (separate repo).
 
 ---
 
