@@ -1,0 +1,181 @@
+name: Approve Plugin Removal
+
+# After a maintainer's `approved` label made `auto-approve` merge a removal PR (ARCHITECTURE section 5.6):
+# remove the plugin from data/index.json and delete the request file.
+#
+# Two jobs so that write access exists only where it is needed:
+#   plan    (read only)  work out which PR was merged and fetch its facts (author, file list) from GitHub
+#   commit  (contents: write)  re-check everything with scripts/removal.py and push the removal
+#
+# Nothing here trusts the earlier validation: the PR author and the file list are read again from GitHub.
+on:
+  workflow_run:
+    workflows: ["Auto Approve Plugin Submission"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Number of the merged removal PR to process'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One at a time: two removals must not race on data/index.json.
+concurrency:
+  group: approve-removal-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  # ── Phase 1: which removal was merged? (no write access) ────────────────────
+  plan:
+    name: Find the merged removal
+    runs-on: ubuntu-latest
+    # auto-approve also "completes" for every other label; only act when it succeeded.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: read
+      actions: read   # download the PR context artifact of the triggering run
+    outputs:
+      has_removal: ${{ steps.pr.outputs.has_removal }}
+      base_ref: ${{ steps.pr.outputs.base_ref }}
+    steps:
+      # auto-approve saves the PR number before merging (a workflow_run payload has no PR for fork PRs).
+      - name: Download PR context
+        if: github.event_name == 'workflow_run'
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          name: approve-pr-context
+          path: ${{ runner.temp }}/approve-pr-context
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Look up the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_PR: ${{ inputs.pr_number }}
+          CONTEXT_FILE: ${{ runner.temp }}/approve-pr-context/context.json
+          FACTS_DIR: ${{ runner.temp }}/removal-facts
+        run: |
+          set -eo pipefail
+          mkdir -p "$FACTS_DIR"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            PR_NUMBER="$DISPATCH_PR"
+          elif [ -f "$CONTEXT_FILE" ]; then
+            PR_NUMBER=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('pr_number', ''))" "$CONTEXT_FILE")
+          else
+            PR_NUMBER=""
+          fi
+
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "No usable PR number, nothing to do."
+            echo "has_removal=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
+            --jq '{number: .number, merged: .merged, author: .user.login, base_ref: .base.ref}' > "$FACTS_DIR/pr.json"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate \
+            --jq '.[] | {filename, status}' > "$FACTS_DIR/files.jsonl"
+
+          python3 - "$FACTS_DIR" << 'PYEOF'
+          import json, os, re, sys
+          facts = sys.argv[1]
+          pr = json.load(open(os.path.join(facts, 'pr.json')))
+          files = [json.loads(l) for l in open(os.path.join(facts, 'files.jsonl')) if l.strip()]
+          touches = any(str(f.get('filename', '')).startswith('removals/') for f in files)
+          base_ref = str(pr.get('base_ref', ''))
+          ok = bool(pr.get('merged')) and touches and re.fullmatch(r'[A-Za-z0-9._/-]+', base_ref) is not None
+          print(f"PR #{pr.get('number')}: merged={pr.get('merged')}, touches removals/={touches}")
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f"has_removal={'true' if ok else 'false'}\n")
+              out.write(f"base_ref={base_ref if ok else ''}\n")
+          PYEOF
+
+      - name: Upload the facts
+        if: steps.pr.outputs.has_removal == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: removal-facts
+          path: ${{ runner.temp }}/removal-facts
+          retention-days: 1
+
+  # ── Phase 2: remove the entry and push (write access) ───────────────────────
+  commit:
+    name: Remove the plugin
+    needs: plan
+    if: needs.plan.outputs.has_removal == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The base branch, which already contains the merged request file.
+      - name: Checkout the base branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.base_ref }}
+
+      - name: Download the facts
+        uses: actions/download-artifact@v4
+        with:
+          name: removal-facts
+          path: ${{ runner.temp }}/removal-facts
+
+      - name: Apply the removal
+        id: apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTS_DIR: ${{ runner.temp }}/removal-facts
+          MESSAGE_FILE: ${{ runner.temp }}/commit-message.txt
+        run: |
+          set -eo pipefail
+          AUTHOR=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['author'])" "$FACTS_DIR/pr.json")
+          if ! [[ "$AUTHOR" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]]; then
+            echo "::error::Unexpected PR author login."
+            exit 1
+          fi
+          python3 scripts/removal.py apply \
+            --index data/index.json \
+            --files "$FACTS_DIR/files.jsonl" \
+            --author "$AUTHOR" \
+            --merged true \
+            --message-file "$MESSAGE_FILE" \
+            --root .
+
+      - name: Commit and push
+        env:
+          MESSAGE_FILE: ${{ runner.temp }}/commit-message.txt
+        run: |
+          set -eo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Only the index and the request file; never anything else that might be in the workspace.
+          git add -A -- data/index.json removals
+          if git diff --staged --quiet; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+
+          if [ -s "$MESSAGE_FILE" ]; then
+            git commit -q -F "$MESSAGE_FILE"
+          else
+            git commit -q -m "chore: clean up a removal request"
+          fi
+
+          # Another workflow may have pushed to the index meanwhile: rebase and try again.
+          for attempt in 1 2 3; do
+            if git pull -q --rebase && git push -q; then
+              echo "Pushed."
+              exit 0
+            fi
+            echo "Push attempt $attempt failed, retrying..."
+            sleep 3
+          done
+          echo "::error::Could not push the removal after 3 attempts."
+          exit 1

@@ -1,0 +1,64 @@
+name: Validate Removal Request
+
+# Runs on a pull request that touches removals/ (ARCHITECTURE section 5.6).
+#
+# It checks that the PR is one request file and nothing else, that the plugin is in the registry, and
+# classifies who is asking. It never fails because the requester cannot be verified: GitHub does not let this
+# workflow see collaborators of other repositories, so for anyone but the owner the maintainer's `approved`
+# label is the confirmation, and the summary tells the maintainer so.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'removals/**'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate removal request
+    runs-on: ubuntu-latest
+    steps:
+      # The request file is read from the PR head, as plain data. Nothing from the PR is executed.
+      - name: Checkout PR head
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      # The checking code and the index come from the BASE branch via the API, never from the PR: a PR
+      # can change any file it contains, including this script and data/index.json.
+      - name: Load the checking code and the index from the base branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          TRUSTED_DIR: ${{ runner.temp }}/trusted
+        run: |
+          set -eo pipefail
+          mkdir -p "$TRUSTED_DIR"
+          for f in scripts/removal.py data/index.json; do
+            if ! gh api "repos/$GITHUB_REPOSITORY/contents/$f?ref=$BASE_REF" --jq .content | base64 -d > "$TRUSTED_DIR/$(basename "$f")"; then
+              echo "::error::$f is missing on the base branch ($BASE_REF), so the request cannot be checked."
+              exit 1
+            fi
+          done
+
+      - name: List the files of this PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -eo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[] | {filename, status}' > "$RUNNER_TEMP/pr-files.jsonl"
+
+      - name: Validate the request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          TRUSTED_DIR: ${{ runner.temp }}/trusted
+        run: |
+          python3 "$TRUSTED_DIR/removal.py" validate \
+            --index "$TRUSTED_DIR/index.json" \
+            --files "$RUNNER_TEMP/pr-files.jsonl" \
+            --author "$PR_AUTHOR" \
+            --root .
