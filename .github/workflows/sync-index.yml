@@ -11,6 +11,10 @@ name: Sync Plugin Index
 # - Commits only when something actually changed
 # - NEVER modifies: tag, version, download_url, build_tier, attestation_checked_at,
 #   all_tags, dev_build, attested, immutable, asset_digest (these reflect state at approval time)
+# - Repository identity (ARCHITECTURE §5.7): an entry with a repo_id is looked up BY ID, so a rename or
+#   transfer is followed: repo_url (and download_url, only if the approved file is unchanged) are updated to
+#   the repository's current name. Whoever now holds the old name is never consulted. An old entry without a
+#   repo_id is looked up by name and flagged 'repo-changed' if that repository was created after approval.
 # - Release integrity (ARCHITECTURE §5.4): compares each approved asset's current digest with
 #   the asset_digest recorded at approval. A mismatch (or a release that stopped being
 #   immutable) sets unavailable=true, unavailable_reason='asset-changed'. Sync can only take
@@ -74,8 +78,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 << 'PYEOF'
-          import json, os, re, subprocess, time, urllib.parse, urllib.request, urllib.error
+          import json, os, re, sys, subprocess, time, urllib.parse, urllib.request, urllib.error
           from concurrent.futures import ThreadPoolExecutor, as_completed
+
+          sys.path.insert(0, 'scripts')  # this job checked out the default branch, so these are the reviewed helpers
+          import identity as ident
 
           FORCE = os.environ.get('FORCE', 'false').lower() == 'true'
 
@@ -139,17 +146,47 @@ jobs:
               - icon_path, icon_url: re-resolved per tier fallback
               - stargazers_count: updated from GitHub API
               - unavailable, last_synced_at: updated on every sync
-              - tag, version, download_url, build_tier, attestation_checked_at,
+              - tag, version, build_tier, attestation_checked_at,
                 all_tags, dev_build: NOT updated (reflect approval time)
+                - repo_url, download_url: updated ONLY when a rename/transfer of the same repository (same repo_id) is found
               """
               plugin_id = entry.get('id', '')
               if '/' not in plugin_id:
                   return entry, False, 'invalid_id'
 
-              owner, repo = plugin_id.split('/', 1)
+              def mark(reason):
+                  entry['unavailable'] = True
+                  entry['unavailable_reason'] = reason
+                  entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
-              # ── Fetch /repos/{owner}/{repo} for stargazers_count ────────────
-              _, repo_data = gh_api_json(f'/repos/{owner}/{repo}')
+              repo_id = entry.get('repo_id')
+              renamed_to = None  # html_url of the repository when a rename/transfer was found
+              if repo_id:
+                  # Look the repository up by its immutable id (ARCHITECTURE §5.7), never by name: the old name may now
+                  # belong to somebody else, and that repository must never be consulted.
+                  id_status, repo_data = gh_api_json(f'/repositories/{repo_id}')
+                  if id_status == 404:
+                      mark('repo-missing')
+                      return entry, True, 'repo_missing'
+                  if id_status >= 400 or not repo_data:
+                      mark(None)  # transient API error: cause unknown
+                      return entry, True, f'api_error_{id_status}'
+                  owner, repo = repo_data['full_name'].split('/', 1)
+                  if not ident.same_name(ident.current_name(entry), repo_data['full_name']):
+                      renamed_to = repo_data.get('html_url') or f"https://github.com/{repo_data['full_name']}"
+                      entry['repo_url'] = renamed_to  # same repository (same id), so following it is safe
+              else:
+                  # Approved before repo_id existed: only the name is known, which is the weakness a backfill fixes.
+                  owner, repo = ident.current_name(entry).split('/', 1)
+                  _, repo_data = gh_api_json(f'/repos/{owner}/{repo}')
+                  created = str((repo_data or {}).get('created_at') or '')
+                  approved = str(entry.get('approved_at') or '')
+                  if repo_data and created and approved and created > approved:
+                      # The repository at this name did not exist when the entry was approved: not the approved one.
+                      already = entry.get('unavailable') is True and entry.get('unavailable_reason') == 'repo-changed'
+                      mark('repo-changed')
+                      return entry, not already, 'repo_changed'
+
               new_stars = repo_data.get('stargazers_count', 0) if repo_data else 0
 
               # ── Fetch releases ONCE; reuse for download_count and download_total ──
@@ -199,10 +236,11 @@ jobs:
               phar_assets = [
                   a for a in release.get('assets', []) if a['name'].lower().endswith('.phar')
               ]
-              phar_asset = next(
-                  (a for a in phar_assets
-                   if a.get('browser_download_url') == entry.get('download_url')),
-                  phar_assets[0] if phar_assets else None
+              approved_file = urllib.parse.unquote(urllib.parse.urlparse(entry.get('download_url') or '').path.rsplit('/', 1)[-1])
+              phar_asset = (
+                  next((a for a in phar_assets if a.get('browser_download_url') == entry.get('download_url')), None)
+                  or next((a for a in phar_assets if a['name'] == approved_file), None)
+                  or (phar_assets[0] if phar_assets else None)
               )
 
               if not phar_asset:
@@ -228,7 +266,7 @@ jobs:
                       entry['unavailable'] = True
                       entry['unavailable_reason'] = 'asset-changed'
                       entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-                      return entry, not already_flagged, 'asset_changed'
+                      return entry, (not already_flagged) or renamed_to is not None, 'asset_changed'
                   if current_digest is None:
                       digest_note = ' (no API digest to compare)'
 
@@ -264,7 +302,8 @@ jobs:
               # NOT tracked (intentionally unchanged): tag, version, download_url,
               #   build_tier, attestation_checked_at, all_tags, dev_build
               did_change = (
-                  entry.get('download_count') != new_download_count
+                  renamed_to is not None
+                  or entry.get('download_count') != new_download_count
                   or entry.get('download_total') != new_download_total
                   or entry.get('icon_url') != new_icon_url
                   or entry.get('stargazers_count') != new_stars
@@ -276,6 +315,10 @@ jobs:
               entry['icon_path'] = new_icon_path
               entry['icon_url'] = new_icon_url
               entry['stargazers_count'] = new_stars
+              if renamed_to is not None and (not stored_digest or current_digest == stored_digest):
+                  # The same repository under a new name: the approved file now lives at its new URL. Only moved
+                  # when the file is provably the approved one (same digest), or when no digest was recorded.
+                  entry['download_url'] = phar_url
               entry['unavailable'] = False
               entry['unavailable_reason'] = None
               entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())

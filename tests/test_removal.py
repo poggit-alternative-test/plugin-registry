@@ -76,20 +76,75 @@ class Index(unittest.TestCase):
         self.assertIs(rm.find_entry(idx, 'owner/repo'), idx[0])
         self.assertIsNone(rm.find_entry(idx, 'a/c'))
 
+    def test_a_renamed_repository_is_found_by_its_new_name_and_its_old_id(self):
+        idx = [{'id': 'alice/Old', 'repo_url': 'https://github.com/alice/New', 'repo_id': 1}, {'id': 'a/b'}]
+        self.assertIs(rm.find_entry(idx, 'alice/new'), idx[0])
+        self.assertIs(rm.find_entry(idx, 'alice/old'), idx[0])
+        self.assertIsNone(rm.find_entry(idx, 'alice/other'))
+
+    def test_the_id_wins_over_somebody_elses_current_name(self):
+        idx = [{'id': 'x/y', 'repo_url': 'https://github.com/other/name'}, {'id': 'other/name', 'repo_url': 'https://github.com/other/name'}]
+        self.assertIs(rm.find_entry(idx, 'other/name'), idx[1])
+
 
 class Requester(unittest.TestCase):
-    def test_owner_is_verified_even_if_the_repo_is_gone(self):
-        self.assertEqual(rm.classify_requester('Alice', 'alice', 'exists')[0], 'owner')
-        v, msg = rm.classify_requester('alice', 'Alice', 'missing')
-        self.assertEqual(v, 'owner')
-        self.assertIn('no longer exists', msg)
+    def test_only_the_owner_of_the_registered_repository_is_verified(self):
+        self.assertEqual(rm.classify_requester('Alice', 'current', 'alice')[0], 'owner')
+        self.assertEqual(rm.classify_requester('alice', 'current', 'Alice')[0], 'owner')
 
     def test_everyone_else_needs_confirmation_never_an_error(self):
-        for state in ('exists', 'missing', 'unknown'):
-            v, msg = rm.classify_requester('bob', 'alice', state)
-            self.assertEqual(v, 'needs-confirmation')
+        for author, state, owner in [('bob', 'current', 'alice'), ('', 'current', 'alice'), ('alice', 'gone', None),
+                                     ('alice', 'different', None), ('alice', 'unknown', None)]:
+            v, msg = rm.classify_requester(author, state, owner)
+            self.assertEqual(v, 'needs-confirmation', (author, state))
             self.assertIn('approved', msg)
-        self.assertEqual(rm.classify_requester('', 'alice', 'exists')[0], 'needs-confirmation')
+
+    def test_a_repository_that_is_gone_or_replaced_is_never_proof_of_ownership(self):
+        # the owner name in the URL means nothing once the repository is gone or the name belongs to another repository
+        self.assertIn('no longer exists', rm.classify_requester('alice', 'gone', 'alice')[1])
+        self.assertIn('NOT the registered one', rm.classify_requester('alice', 'different', 'alice')[1])
+
+
+class ResolveRepository(unittest.TestCase):
+    def setUp(self):
+        self.asked = []
+        self.world = {}
+        def fake(path):
+            self.asked.append(path)
+            return self.world.get(path, (404, None))
+        rm.gh_get = fake
+
+    def test_an_entry_with_a_repo_id_is_resolved_by_id_never_by_name(self):
+        entry = {'id': 'alice/Old', 'repo_url': 'https://github.com/alice/Old', 'repo_id': 111}
+        self.world['/repositories/111'] = (200, {'full_name': 'alice2/Old'})   # alice was renamed to alice2
+        self.world['/repos/alice/Old'] = (200, {'created_at': '2020-01-01T00:00:00Z'})  # a newcomer's repository
+        self.assertEqual(rm.resolve_repository(entry), ('current', 'alice2'))
+        self.assertEqual(self.asked, ['/repositories/111'])
+
+    def test_the_account_reuse_attack_is_not_verified(self):
+        """alice renamed to alice2; a newcomer took the login 'alice' and made a repo called Old."""
+        entry = {'id': 'alice/Old', 'repo_url': 'https://github.com/alice/Old', 'repo_id': 111}
+        self.world['/repositories/111'] = (200, {'full_name': 'alice2/Old'})
+        state, owner = rm.resolve_repository(entry)
+        self.assertEqual(rm.classify_requester('alice', state, owner)[0], 'needs-confirmation')
+        self.assertEqual(rm.classify_requester('alice2', state, owner)[0], 'owner')
+
+    def test_repo_id_states(self):
+        entry = {'id': 'a/b', 'repo_url': 'https://github.com/a/b', 'repo_id': 5}
+        self.assertEqual(rm.resolve_repository(entry), ('gone', None))
+        self.world['/repositories/5'] = (500, None)
+        self.assertEqual(rm.resolve_repository(entry), ('unknown', None))
+        self.world['/repositories/5'] = (0, None)
+        self.assertEqual(rm.resolve_repository(entry), ('unknown', None))
+
+    def test_a_legacy_entry_is_resolved_by_name_and_a_newer_repository_is_a_stranger(self):
+        entry = {'id': 'bob/Legacy', 'repo_url': 'https://github.com/bob/Legacy', 'approved_at': '2026-08-17T00:00:00Z'}
+        self.world['/repos/bob/Legacy'] = (200, {'created_at': '2026-08-01T00:00:00Z'})
+        self.assertEqual(rm.resolve_repository(entry), ('current', 'bob'))
+        self.world['/repos/bob/Legacy'] = (200, {'created_at': '2026-09-30T00:00:00Z'})
+        self.assertEqual(rm.resolve_repository(entry), ('different', None))
+        del self.world['/repos/bob/Legacy']
+        self.assertEqual(rm.resolve_repository(entry), ('gone', None))
 
 
 class CommitMessage(unittest.TestCase):
@@ -118,10 +173,13 @@ class ValidateCommand(unittest.TestCase):
         os.makedirs(os.path.join(self.dir, 'removals'))
         self.index = os.path.join(self.dir, 'index.json')
         with open(self.index, 'w') as f:
-            json.dump([{'id': 'alice/Plug', 'featured': True}, {'id': 'org/Thing'}], f)
+            json.dump([{'id': 'alice/Plug', 'featured': True, 'repo_url': 'https://github.com/alice/Plug', 'approved_at': '2026-08-17T00:00:00Z'},
+                       {'id': 'org/Thing', 'repo_url': 'https://github.com/org/Thing', 'approved_at': '2026-08-17T00:00:00Z'},
+                       {'id': 'alice/Old', 'repo_url': 'https://github.com/alice/New', 'repo_id': 111, 'approved_at': '2026-08-17T00:00:00Z'}], f)
         self.files = os.path.join(self.dir, 'files.json')
-        self.state = 'exists'
-        rm.gh_status = lambda path: {'exists': 200, 'missing': 404, 'unknown': 500}[self.state]
+        self.world = {'/repos/alice/Plug': (200, {'created_at': '2026-08-01T00:00:00Z'}),
+                      '/repos/org/Thing': (200, {'created_at': '2026-08-01T00:00:00Z'})}
+        rm.gh_get = lambda path: self.world.get(path, (404, None))
 
     def request(self, text, name='removals/x.yaml', status='added', extra=()):
         with open(os.path.join(self.dir, name), 'w') as f:
@@ -146,10 +204,24 @@ class ValidateCommand(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(out['verification'], 'needs-confirmation')
 
-    def test_deleted_repo_former_owner(self):
-        self.state = 'missing'
+    def test_a_deleted_repository_needs_confirmation_even_for_a_matching_login(self):
+        del self.world['/repos/alice/Plug']
         self.request('repo_url: https://github.com/alice/Plug\n')
-        self.assertEqual(self.run_validate('alice')[2]['verification'], 'owner')
+        errors, notices, out = self.run_validate('alice')
+        self.assertEqual((errors, out['verification']), ([], 'needs-confirmation'))
+
+    def test_the_new_name_of_a_renamed_repository_finds_the_old_entry(self):
+        self.world['/repositories/111'] = (200, {'full_name': 'alice/New'})
+        self.request('repo_url: https://github.com/alice/New\n')
+        errors, notices, out = self.run_validate('alice')
+        self.assertEqual((errors, out), ([], {'entry_id': 'alice/Old', 'verification': 'owner'}))
+        self.assertTrue(any('now named alice/New' in n for n in notices), notices)
+
+    def test_a_newcomer_with_the_old_login_is_not_verified(self):
+        self.world['/repositories/111'] = (200, {'full_name': 'alice2/New'})   # alice became alice2
+        self.request('repo_url: https://github.com/alice/Old\n')              # asked by whoever now has the login alice
+        out = self.run_validate('alice')[2]
+        self.assertEqual((out['entry_id'], out['verification']), ('alice/Old', 'needs-confirmation'))
 
     def test_errors(self):
         self.request('repo_url: https://github.com/alice/Unknown\n')
@@ -198,7 +270,7 @@ class ApplyCommand(unittest.TestCase):
             json.dump([{'filename': 'removals/x.yaml', 'status': 'added'}], f)
         self.request_path = os.path.join(self.dir, 'removals', 'x.yaml')
         self.message = os.path.join(self.dir, 'msg.txt')
-        rm.gh_status = lambda path: 200
+        rm.gh_get = lambda path: (200, {'created_at': '2026-08-01T00:00:00Z'})
 
     def write_request(self, text):
         with open(self.request_path, 'w') as f:

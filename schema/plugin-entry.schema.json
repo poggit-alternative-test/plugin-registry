@@ -134,7 +134,13 @@
     "repo_url": {
       "type": "string",
       "format": "uri",
-      "description": "Direct GitHub URL to the plugin repository."
+      "description": "Direct GitHub URL to the plugin repository. Follows the repository if it is renamed or transferred (the sync workflow updates it, found via repo_id)."
+    },
+
+    "repo_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "GitHub's numeric repository id, recorded at approval. It never changes, even through renames and transfers, so it identifies the repository where the name (and `id`) cannot. Absent on entries approved before it existed (a backfill records it)."
     },
 
     "download_url": {
@@ -160,9 +166,9 @@
     },
 
     "build_tier": {
-      "type": ["string", "null"],
-      "enum": ["verified", "unverified", null],
-      "description": "Badge tier, set at approval: 'verified' = valid SLSA attestation from pmmp-plugin-actions AND an immutable release (attested and immutable are both true); 'unverified' = anything else (no valid attestation, a mutable release, manual upload, ...); null = unknown/not checked. Never raised by the sync workflow."
+      "type": "string",
+      "enum": ["verified", "unverified"],
+      "description": "Badge tier, set at approval: 'verified' = valid SLSA attestation from pmmp-plugin-actions AND an immutable release (attested and immutable are both true); 'unverified' = anything else (no valid attestation, a mutable release, manual upload, ...). There is no third state: a plugin that is not proven verified is unverified. Never raised by the sync workflow."
     },
 
     "attested": {
@@ -206,8 +212,8 @@
 
     "unavailable_reason": {
       "type": ["string", "null"],
-      "enum": ["repo-missing", "release-missing", "asset-changed", null],
-      "description": "Why unavailable is true; null when it is false. 'asset-changed' means the approved .phar's digest differs from asset_digest (or the release stopped being immutable) and a maintainer must review it again."
+      "enum": ["repo-missing", "release-missing", "asset-changed", "repo-changed", null],
+      "description": "Why unavailable is true; null when it is false. 'asset-changed' means the approved .phar's digest differs from asset_digest (or the release stopped being immutable) and a maintainer must review it again. 'repo-changed' means the repository found at the entry's name is not the one that was approved (it was created after approval), so a maintainer must look at it."
     },
 
     "featured": {

@@ -36,7 +36,7 @@ jobs:
         run: |
           set -eo pipefail
           mkdir -p "$TRUSTED_DIR"
-          for f in scripts/removal.py data/index.json; do
+          for f in scripts/removal.py scripts/identity.py data/index.json; do
             if ! gh api "repos/$GITHUB_REPOSITORY/contents/$f?ref=$BASE_REF" --jq .content | base64 -d > "$TRUSTED_DIR/$(basename "$f")"; then
               echo "::error::$f is missing on the base branch ($BASE_REF), so the request cannot be checked."
               exit 1

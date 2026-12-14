@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Backfill release-integrity fields for entries approved before Phase 9 (ARCHITECTURE section 5.4).
+"""Backfill what entries approved before Phase 9 and Phase 12 are missing (ARCHITECTURE sections 5.4 and 5.7).
 
 Two steps, so the job that talks to the network never needs write access:
 
-  compute   read data/index.json, check each entry that lacks the new fields, write a patch file
+  compute   read data/index.json, check each entry that lacks something, write a patch file
             (and a human-readable report). Changes nothing in the index.
   apply     apply that patch to the CURRENT data/index.json (which may have changed meanwhile because a
-            plugin was approved), entry by entry.
+            plugin was approved), field by field.
 
 What is recorded for an entry (the release is the one that was approved, `entry["tag"]`):
+  repo_id       GitHub's numeric repository id, which survives renames and transfers (section 5.7)
   attested      valid SLSA attestation from the signer workflow on the file as it is today
   immutable     the release is a GitHub immutable release (API flag AND `gh release verify-asset`)
   asset_digest  sha256 of the .phar as it is today
@@ -19,6 +20,10 @@ Rules that must never be bent:
   * For a release that is NOT immutable, the recorded digest is just the file as it is today: nothing can
     prove it is the file that was reviewed. The report says so. Immutable releases are locked from the day
     they were published, so for them the digest is exactly what was approved.
+  * If the repository now at the entry's name was CREATED AFTER the entry was approved, it cannot be the
+    approved repository (someone took the name, or it was deleted and re-created). Nothing at all is recorded
+    for that entry: recording its id or its file would bless the wrong repository. It is reported instead.
+  * A value an entry already has is never overwritten, and only the fields that are missing are written.
   * Nothing from the index is passed to a shell; every command is a list of arguments.
 """
 import hashlib
@@ -33,10 +38,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import identity as ident
+
 SIGNER_WORKFLOW = 'axolotl-pm/pmmp-plugin-actions/.github/workflows/build-phar.yml'
 PLUGIN_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$')
 DIGEST = re.compile(r'^sha256:[0-9a-f]{64}$')
-PATCH_FIELDS = ('attested', 'immutable', 'asset_digest', 'attestation_checked_at', 'build_tier')
+PATCH_FIELDS = ('repo_id', 'attested', 'immutable', 'asset_digest', 'attestation_checked_at', 'build_tier')
+INTEGRITY_FIELDS = ('attested', 'immutable', 'asset_digest')
 
 
 # ── thin wrappers (replaced in tests) ────────────────────────────────────────
@@ -59,8 +67,16 @@ def run(cmd):
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
-def needs_backfill(entry):
+def needs_integrity(entry):
     return not entry.get('asset_digest') or entry.get('immutable') is None or entry.get('attested') is None
+
+
+def needs_repo_id(entry):
+    return entry.get('repo_id') is None
+
+
+def needs_backfill(entry):
+    return needs_integrity(entry) or needs_repo_id(entry)
 
 
 def find_release(owner, repo, tag):
@@ -89,28 +105,20 @@ def source_digest(owner, repo, release):
         return ''
 
 
-def check_entry(entry, now):
-    """Returns (patch_dict_or_None, status_text)."""
-    plugin_id = entry.get('id', '')
-    if not PLUGIN_ID.match(plugin_id):
-        return None, 'skipped: id is not a plain owner/repo'
-    if entry.get('unavailable'):
-        return None, 'skipped: currently unavailable (nothing to check)'
-    if not entry.get('tag') or not entry.get('download_url'):
-        return None, 'skipped: entry has no tag / download_url'
-    owner, repo = plugin_id.split('/', 1)
-
+def check_integrity(entry, owner, repo, now):
+    """The Phase 9 part. Returns (fields_or_None, status_text)."""
     release = find_release(owner, repo, entry['tag'])
     if release is None:
         return None, f"skipped: approved release {entry['tag']} not found"
-    asset = next((a for a in release.get('assets', [])
-                  if a.get('browser_download_url') == entry['download_url']), None)
+    approved_file = urllib.parse.unquote(urllib.parse.urlparse(entry['download_url']).path.rsplit('/', 1)[-1])
+    asset = next((a for a in release.get('assets', []) if a.get('browser_download_url') == entry['download_url']), None) \
+        or next((a for a in release.get('assets', []) if a.get('name') == approved_file), None)
     if asset is None:
         return None, 'skipped: approved .phar asset not found in that release'
 
     with tempfile.TemporaryDirectory() as tmp:
         phar = os.path.join(tmp, 'plugin.phar')
-        download(entry['download_url'], phar)
+        download(asset.get('browser_download_url') or entry['download_url'], phar)
         with open(phar, 'rb') as f:
             digest = 'sha256:' + hashlib.sha256(f.read()).hexdigest()
 
@@ -128,13 +136,51 @@ def check_entry(entry, now):
         if release.get('immutable') is True:
             immutable = run(['gh', 'release', 'verify-asset', '--repo', f'{owner}/{repo}', '--', entry['tag'], phar]).returncode == 0
 
-    patch = {'attested': attested, 'immutable': immutable, 'asset_digest': digest, 'attestation_checked_at': now}
+    fields = {'attested': attested, 'immutable': immutable, 'asset_digest': digest, 'attestation_checked_at': now}
     # Downgrade only: an entry that was "verified" but does not meet both conditions becomes "unverified".
     if entry.get('build_tier') == 'verified' and not (attested and immutable):
-        patch['build_tier'] = 'unverified'
+        fields['build_tier'] = 'unverified'
     note = '' if immutable else ' (release is mutable: digest is the file as it is today, not provably the reviewed one)'
-    tier = patch.get('build_tier', entry.get('build_tier'))
-    return patch, f'attested={attested} immutable={immutable} tier={tier}{note}'
+    tier = fields.get('build_tier', entry.get('build_tier'))
+    return fields, f'attested={attested} immutable={immutable} tier={tier}{note}'
+
+
+def check_entry(entry, now):
+    """Returns (patch_dict_or_None, status_text). The patch only has the fields that are missing."""
+    plugin_id = entry.get('id', '')
+    if not PLUGIN_ID.match(plugin_id):
+        return None, 'skipped: id is not a plain owner/repo'
+    if entry.get('unavailable'):
+        return None, 'skipped: currently unavailable (nothing to check)'
+    if not entry.get('tag') or not entry.get('download_url'):
+        return None, 'skipped: entry has no tag / download_url'
+    name = ident.current_name(entry)
+    if not PLUGIN_ID.match(name):
+        return None, 'skipped: repo_url is not a plain owner/repo'
+    owner, repo = name.split('/', 1)
+
+    # Who is at this name today? Its id is what we would record, and its creation date is the safety check.
+    info = gh_api(f'/repos/{owner}/{repo}')
+    repo_id = info.get('id')
+    if not isinstance(repo_id, int):
+        return None, 'skipped: GitHub did not return a repository id'
+    created, approved = str(info.get('created_at') or ''), str(entry.get('approved_at') or '')
+    if created and approved and created > approved:
+        return None, (f'NOT RECORDED: {name} was created on GitHub ({created}) after this entry was approved ({approved}), '
+                      'so it is not the approved repository. A maintainer has to look at it (a removal request)')
+
+    patch, parts = {}, []
+    if needs_repo_id(entry):
+        patch['repo_id'] = repo_id
+        parts.append(f'repo_id={repo_id}')
+    if needs_integrity(entry):
+        fields, text = check_integrity(entry, owner, repo, now)
+        if fields is None:
+            # The integrity part failed, but the repository id is still worth recording if the guard passed.
+            return (patch or None), ((', '.join(parts) + '; ') if parts else '') + text
+        patch.update(fields)
+        parts.append(text)
+    return patch, ', '.join(parts)
 
 
 # ── commands ─────────────────────────────────────────────────────────────────
@@ -148,7 +194,7 @@ def cmd_compute(index_path, patch_path, report_path, only=''):
         if only and pid != only:
             continue
         if not needs_backfill(entry):
-            rows.append((pid, 'already has integrity data'))
+            rows.append((pid, 'already has everything'))
             continue
         try:
             patch, status = check_entry(entry, now)
@@ -179,18 +225,31 @@ def cmd_apply(index_path, patch_path):
         item = patches.get(entry.get('id'))
         if not item:
             continue
-        # The entry must still be the one that was checked, and must still lack the data.
-        if entry.get('tag') != item['tag'] or entry.get('download_url') != item['download_url'] or entry.get('asset_digest'):
+        # The entry must still be the one that was checked.
+        if entry.get('tag') != item['tag'] or entry.get('download_url') != item['download_url']:
             print(f"{entry['id']}: skipped, entry changed since it was checked")
             continue
-        for key, value in item['fields'].items():
+        fields = item['fields']
+        touched = False
+        had_digest = bool(entry.get('asset_digest'))  # read BEFORE the loop: the loop may write it
+        for key, value in fields.items():
             if key not in PATCH_FIELDS:
                 continue
-            if key == 'build_tier' and not (entry.get('build_tier') == 'verified' and value == 'unverified'):
-                continue  # never raise a badge, never touch a tier that is not being downgraded
+            if key == 'build_tier':
+                if not (entry.get('build_tier') == 'verified' and value == 'unverified'):
+                    continue  # never raise a badge, never touch a tier that is not being downgraded
+            elif key == 'attestation_checked_at':
+                if not any(k in fields for k in INTEGRITY_FIELDS) or had_digest:
+                    continue  # only together with a fresh integrity check, never over an existing one
+            elif entry.get(key) is not None:
+                continue  # an existing value is never overwritten
             entry[key] = value
-        applied += 1
-        print(f"{entry['id']}: updated")
+            touched = True
+        if touched:
+            applied += 1
+            print(f"{entry['id']}: updated")
+        else:
+            print(f"{entry['id']}: nothing to add")
     with open(index_path, 'w', encoding='utf-8') as f:
         json.dump(index, f, indent=2)
         f.write('\n')

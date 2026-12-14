@@ -140,7 +140,7 @@ jobs:
         run: |
           set -eo pipefail
           mkdir -p "$TAXONOMY_DIR"
-          for f in data/taxonomy.json scripts/taxonomy.py; do
+          for f in data/taxonomy.json scripts/taxonomy.py scripts/identity.py data/index.json; do
             if ! gh api "repos/$GITHUB_REPOSITORY/contents/$f?ref=$BASE_REF" --jq .content | base64 -d > "$TAXONOMY_DIR/$(basename "$f")"; then
               echo "::error::$f is missing on the base branch ($BASE_REF), so categories cannot be validated."
               exit 1
@@ -272,6 +272,71 @@ jobs:
           else
             echo "All files validated successfully!"
           fi
+
+      # ── Repository identity: renames and name reuse (ARCHITECTURE §5.7) ──────────
+      # The index and the checking code come from the BASE branch (see "Load taxonomy"), never from the PR.
+      - name: Check repository identity
+        id: identity
+        if: steps.find-files.outputs.files != '' && github.event_name == 'pull_request'
+        env:
+          FILES: ${{ steps.find-files.outputs.files }}
+          GH_TOKEN: ${{ github.token }}
+          TAXONOMY_DIR: ${{ runner.temp }}/taxonomy-base
+        run: |
+          python3 << 'PYEOF'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.request
+          import yaml
+
+          sys.path.insert(0, os.environ['TAXONOMY_DIR'])
+          import identity as ident
+
+          with open(os.path.join(os.environ['TAXONOMY_DIR'], 'index.json'), encoding='utf-8') as f:
+              index = json.load(f)
+
+          failed = 0
+          for path in os.environ.get('FILES', '').splitlines():
+              path = path.strip()
+              if not path:
+                  continue
+              with open(path, encoding='utf-8') as f:
+                  data = yaml.safe_load(f) or {}
+              match = re.match(r'^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$', str(data.get('repo_url') or ''))
+              if not match:
+                  continue  # the validation step above already reports a bad repo_url
+              owner, repo = match.groups()
+              plugin_id = f'{owner}/{repo}'
+              request = urllib.request.Request(f'https://api.github.com/repos/{owner}/{repo}', headers={
+                  'Accept': 'application/vnd.github+json',
+                  'Authorization': 'Bearer ' + os.environ.get('GH_TOKEN', ''),
+                  'X-GitHub-Api-Version': '2022-11-28',
+              })
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      info = json.loads(response.read())
+              except urllib.error.HTTPError as exc:
+                  print(f'::warning file={path}::Could not read {plugin_id} from GitHub (HTTP {exc.code}), identity not checked')
+                  continue
+
+              repo_id = info.get('id')
+              existing, matched_by = ident.find_existing(index, plugin_id, repo_id)
+              problems = ident.identity_errors(existing, matched_by, plugin_id, repo_id, str(info.get('created_at') or ''))
+              if problems:
+                  for problem in problems:
+                      print(f'::error file={path}::{problem}')
+                  failed += 1
+              elif existing is None:
+                  print(f'  {plugin_id}: new plugin (GitHub repository id {repo_id})')
+              elif ident.is_rename(existing, plugin_id):
+                  print(f'::notice file={path}::This repository was renamed. It will update the existing entry "{existing["id"]}" (now {plugin_id}); its id stays the same.')
+              else:
+                  print(f'  {plugin_id}: same repository as the existing entry "{existing["id"]}"')
+          sys.exit(1 if failed else 0)
+          PYEOF
 
       # ── Security: Verify user has permission to the submitted repo ───────────
       # Requires real PR context (author, PR number). workflow_dispatch runs

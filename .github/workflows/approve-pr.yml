@@ -297,6 +297,7 @@ jobs:
           # maintainer-reviewed copies, not anything a pull request could change on its own.
           sys.path.insert(0, 'scripts')
           import taxonomy as tx
+          import identity as ident
           try:
               with open('data/taxonomy.json', encoding='utf-8') as tf:
                   taxonomy_data = json.load(tf)
@@ -385,8 +386,12 @@ jobs:
               # Detect fork using GitHub API
               fork = False
               forked_from = None
+              repo_id = None
+              repo_created_at = ''
               try:
                   repo_info = gh_api(f"/repos/{owner}/{repo}")
+                  repo_id = repo_info.get('id')
+                  repo_created_at = str(repo_info.get('created_at') or '')
                   is_fork = repo_info.get('fork', False)
                   if is_fork:
                       parent = repo_info.get('parent')
@@ -402,6 +407,22 @@ jobs:
                               print(f"  fork: detected (forked from {forked_from})")
               except Exception as e:
                   print(f"  fork detection skipped: {e}")
+
+              # Repository identity (ARCHITECTURE §5.7). GitHub's numeric repository id is what identifies the repository:
+              # the name can change, or be taken by someone else. A re-submission of a renamed repository must update its
+              # existing entry (found by repo_id), and a name that now belongs to a DIFFERENT repository is refused.
+              if not isinstance(repo_id, int):
+                  errors.append(f"{filepath}: could not read the GitHub repository id of {plugin_id}; run this workflow again")
+                  continue
+              existing, matched_by = ident.find_existing(index, plugin_id, repo_id)
+              identity_problems = ident.identity_errors(existing, matched_by, plugin_id, repo_id, repo_created_at)
+              if identity_problems:
+                  for problem in identity_problems:
+                      errors.append(f"{filepath}: {problem}")
+                  continue
+              print(f"  repo_id: {repo_id}")
+              if existing is not None and ident.is_rename(existing, plugin_id):
+                  print(f"  renamed repository: entry '{existing['id']}' now points at {plugin_id}")
 
               # Fetch plugin.yml
               try:
@@ -781,11 +802,7 @@ jobs:
               now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
               # Check if entry already exists
-              existing_idx = None
-              for i, entry in enumerate(index):
-                  if entry.get('id') == plugin_id:
-                      existing_idx = i
-                      break
+              existing_idx = next((k for k, e in enumerate(index) if e is existing), None)
 
               if existing_idx is not None:
                   # Update existing entry
@@ -795,6 +812,8 @@ jobs:
                   entry['api'] = api_list
                   entry['author'] = author_list
                   entry['description'] = description
+                  entry['repo_url'] = repo_url
+                  entry['repo_id'] = repo_id
                   # A re-submission is the new truth for classification: if the category changes, old subcategories
                   # (which belonged to the old one) must not survive, so the three fields are replaced together.
                   entry['category'] = category
@@ -843,6 +862,7 @@ jobs:
                       'icon_path': icon_path,
                       'icon_url': icon_url,
                       'repo_url': repo_url,
+                      'repo_id': repo_id,
                       'download_url': download_url,
                       'download_count': download_count,
                       'download_total': download_total,

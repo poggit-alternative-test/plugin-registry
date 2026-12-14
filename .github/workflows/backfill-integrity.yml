@@ -4,6 +4,9 @@ name: Backfill Release Integrity
 # were approved before Phase 9 (ARCHITECTURE section 5.4). It never raises a badge: an entry that is
 # "verified" but does not meet both conditions drops to "unverified"; everything else keeps its tier.
 #
+# It also records `repo_id` (ARCHITECTURE section 5.7), and refuses to record anything for an entry whose repository
+# was created after the entry was approved (a stranger took the name): such entries are reported instead.
+#
 # Safe by default: `dry_run` is true, so the first run only prints a report. Run it with dry_run=false
 # to commit the result.
 on:
