@@ -528,11 +528,13 @@ jobs:
                   download_url = ''
                   download_count = 0
                   phar_found = False
+                  approved_asset = None  # the release asset that was approved (its API `digest` is cross-checked below)
 
                   for asset in stable_release.get('assets', []):
                       if asset['name'].lower().endswith('.phar'):
                           download_url = asset['browser_download_url']
                           download_count = asset.get('download_count', 0)
+                          approved_asset = asset
                           phar_found = True
                           print(f"  release: {release_tag}")
                           print(f"  .phar: {asset['name']}")
@@ -567,6 +569,12 @@ jobs:
               # ── Check attestation via gh CLI ─────────────────────────────────
               # Uses gh attestation verify with policy enforcement
               build_tier = None
+              attested = False    # valid SLSA attestation from the signer workflow
+              immutable = False   # GitHub immutable release (API flag AND `gh release verify-asset`)
+              asset_digest = None  # sha256 of the approved .phar, recorded now and compared by sync later
+              api_digest = (approved_asset or {}).get('digest')
+              if not (isinstance(api_digest, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', api_digest)):
+                  api_digest = None
               checked_at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
               SIGNER_WORKFLOW = 'axolotl-pm/pmmp-plugin-actions/.github/workflows/build-phar.yml'
@@ -581,6 +589,10 @@ jobs:
                   # Compute SHA256 of the file
                   sha256_hash = hashlib.sha256(open(phar_path, 'rb').read()).hexdigest()
                   print(f"  PHAR SHA256: {sha256_hash[:16]}...")
+                  asset_digest = f"sha256:{sha256_hash}"
+                  if api_digest and api_digest != asset_digest:
+                      errors.append(f"{filepath}: downloaded .phar sha256 ({asset_digest}) does not match the release asset digest ({api_digest})")
+                      continue
 
                   # ── Get source digest from release tag ──────────────────────────
                   # The source digest is the git commit SHA that was used to build the .phar
@@ -651,14 +663,35 @@ jobs:
                   print(f"  verify exit code: {verify_result.returncode}")
 
                   if verify_result.returncode == 0:
-                      build_tier = 'verified'
-                      print(f"  build_tier: verified")
+                      attested = True
+                      print(f"  attestation: valid")
                   else:
                       # Verification failed - print debug info
                       print(f"  Verification failed (non-zero exit):")
                       for line in verify_result.stderr.split('\n')[:8]:
                           if line.strip():
                               print(f"    {line}")
+
+                  # ── Immutable release check ───────────────────────────────────────
+                  # An immutable release's tag and assets can no longer be changed or deleted, so the
+                  # reviewed .phar cannot be swapped later (ARCHITECTURE §5.4). The API flag alone is not
+                  # trusted: `gh release verify-asset` must also pass on the exact bytes downloaded above.
+                  # Arguments are a list (no shell) and the tag comes after `--` so it cannot be read as a flag.
+                  api_immutable = bool(stable_release.get('immutable')) if isinstance(stable_release, dict) else False
+                  print(f"  release immutable (API): {api_immutable}")
+                  if api_immutable and release_tag:
+                      release_verify = subprocess.run(
+                          ['gh', 'release', 'verify-asset', '--repo', f'{owner}/{repo}', '--', release_tag, phar_path],
+                          capture_output=True, text=True, timeout=120,
+                          env={**os.environ, 'GH_TOKEN': gh_token}
+                      )
+                      print(f"  release verify-asset exit code: {release_verify.returncode}")
+                      if release_verify.returncode == 0:
+                          immutable = True
+                      else:
+                          for line in release_verify.stderr.split('\n')[:6]:
+                              if line.strip():
+                                  print(f"    {line}")
 
               except subprocess.TimeoutExpired:
                   print(f"  attestation check timed out")
@@ -668,9 +701,11 @@ jobs:
               # ── Fallback: All non-verified builds are unverified ─────────────────
               # Note: github-actions[bot] can be impersonated by anyone, so we
               # don't treat it as a trust signal. Only SLSA attestation matters.
-              if build_tier is None:
-                  build_tier = 'unverified'
-                  print(f"  build_tier: unverified (attestation not verified)")
+              # The download may have failed; fall back to the API digest so the entry is still protected.
+              if asset_digest is None and api_digest:
+                  asset_digest = api_digest
+              build_tier = 'verified' if (attested and immutable) else 'unverified'
+              print(f"  attested: {attested}, immutable: {immutable} -> build_tier: {build_tier}")
 
               # Fetch stargazers count
               try:
@@ -744,9 +779,13 @@ jobs:
                   entry['icon_path'] = icon_path
                   entry['icon_url'] = icon_url
                   entry['build_tier'] = build_tier
+                  entry['attested'] = attested
+                  entry['immutable'] = immutable
+                  entry['asset_digest'] = asset_digest
                   entry['attestation_checked_at'] = checked_at
                   entry['last_synced_at'] = now
                   entry['unavailable'] = False  # Reset unavailable on re-approval
+                  entry['unavailable_reason'] = None
                   entry['dev_build'] = dev_build  # Update nightly build info if available
 
                   # Update keywords if provided
@@ -779,6 +818,9 @@ jobs:
                       'download_total': download_total,
                       'stargazers_count': stargazers_count,
                       'build_tier': build_tier,
+                      'attested': attested,
+                      'immutable': immutable,
+                      'asset_digest': asset_digest,
                       'attestation_checked_at': checked_at,
                       'approved_at': now,
                       'last_synced_at': now,
@@ -789,6 +831,7 @@ jobs:
                       'fork': fork,
                       'forked_from': forked_from,
                       'unavailable': False,
+                      'unavailable_reason': None,
                   }
                   index.append(entry)
                   print(f"\n  ✓ Added new entry: {plugin_id}")
