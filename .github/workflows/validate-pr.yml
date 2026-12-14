@@ -707,14 +707,21 @@ jobs:
         id: check-attestation
         env:
           GH_TOKEN: ${{ github.token }}
+          PLUGIN_REPO: ${{ steps.get-submission.outputs.plugin_repo }}  # via env, never interpolated into the script (ARCHITECTURE §6.3)
         run: |
-          PLUGIN_REPO="${{ steps.get-submission.outputs.plugin_repo }}"
           SIGNER_WORKFLOW='axolotl-pm/pmmp-plugin-actions/.github/workflows/build-phar.yml'
 
           if [ -z "$PLUGIN_REPO" ]; then
             echo "No plugin repo found, skipping attestation check"
             echo "tier=skipped" >> "$GITHUB_OUTPUT"
             echo "message=No submission file found" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! [[ "$PLUGIN_REPO" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$ ]]; then
+            echo "Plugin repo '$PLUGIN_REPO' is not a plain owner/repo, skipping attestation check"
+            echo "tier=skipped" >> "$GITHUB_OUTPUT"
+            echo "message=The repository in the submission is not a plain owner/repo." >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -727,6 +734,7 @@ jobs:
             url: (.assets[] | select(.name | test("\\.phar$"; "i")) | .browser_download_url) // "",
             name: (.assets[] | select(.name | test("\\.phar$"; "i")) | .name) // "",
             prerelease: .prerelease,
+            immutable: (.immutable // false),
             uploader: .assets[0].uploader.login // "unknown"
           }')
 
@@ -735,12 +743,14 @@ jobs:
           ASSET_NAME=$(echo "$RELEASE_JSON" | jq -r '.name')
           IS_PRERELEASE=$(echo "$RELEASE_JSON" | jq -r '.prerelease')
           UPLOADER=$(echo "$RELEASE_JSON" | jq -r '.uploader')
+          API_IMMUTABLE=$(echo "$RELEASE_JSON" | jq -r '.immutable')
 
           echo "Latest release: $TAG"
           echo "Asset: $ASSET_NAME"
           echo "Download URL: $DOWNLOAD_URL"
           echo "Pre-release: $IS_PRERELEASE"
           echo "Uploader: $UPLOADER"
+          echo "Immutable release (API): $API_IMMUTABLE"
           echo ""
 
           if [ "$DOWNLOAD_URL" == "null" ] || [ -z "$DOWNLOAD_URL" ]; then
@@ -809,6 +819,19 @@ jobs:
             VERIFY_EXIT=$?
           fi
 
+          # Immutable release check (ARCHITECTURE §5.4): the API flag is not trusted alone;
+          # `gh release verify-asset` must also pass on the exact file downloaded above.
+          # The tag goes after `--` so it can never be read as a flag.
+          IMMUTABLE=false
+          if [ "$API_IMMUTABLE" = "true" ] && [ -n "$TAG" ] && [ "$TAG" != "null" ]; then
+            if RELEASE_VERIFY_OUTPUT=$(gh release verify-asset --repo "$PLUGIN_REPO" -- "$TAG" "$PHAR_PATH" 2>&1); then
+              IMMUTABLE=true
+            fi
+            echo "$RELEASE_VERIFY_OUTPUT"
+            echo "release verify-asset passed: $IMMUTABLE"
+            echo ""
+          fi
+
           rm -rf "$TMP_DIR"
 
           echo "$VERIFY_OUTPUT"
@@ -816,15 +839,30 @@ jobs:
           echo "Exit code: $VERIFY_EXIT"
           echo ""
 
+          ATTESTED=false
           if [ $VERIFY_EXIT -eq 0 ]; then
+            ATTESTED=true
             echo "✓ Attestation verified successfully"
-            echo "tier=verified" >> "$GITHUB_OUTPUT"
-            echo "message=Plugin .phar is verified via SLSA attestation from axolotl-pm/pmmp-plugin-actions" >> "$GITHUB_OUTPUT"
           else
-            # Verification failed - tier is unverified
-            echo "✗ Attestation verification failed - tier is unverified"
+            echo "✗ Attestation verification failed"
+          fi
+          echo "attested=$ATTESTED" >> "$GITHUB_OUTPUT"
+          echo "immutable=$IMMUTABLE" >> "$GITHUB_OUTPUT"
+
+          # "Verified build" needs BOTH signed build provenance and an immutable release.
+          # Anything else is still accepted, but listed as Unverified.
+          if [ "$ATTESTED" = "true" ] && [ "$IMMUTABLE" = "true" ]; then
+            echo "tier=verified" >> "$GITHUB_OUTPUT"
+            echo "message=Verified build: the .phar has a valid SLSA attestation from axolotl-pm/pmmp-plugin-actions and the release is immutable, so the file cannot be replaced after review." >> "$GITHUB_OUTPUT"
+          elif [ "$ATTESTED" = "true" ]; then
             echo "tier=unverified" >> "$GITHUB_OUTPUT"
-            echo "message=.phar is not verified via SLSA attestation. For verified builds, use pmmp-plugin-actions." >> "$GITHUB_OUTPUT"
+            echo "message=The .phar has a valid SLSA attestation, but the release is not immutable, so you could still replace the file after review. It will be listed as Unverified. To get Verified build, enable immutable releases and publish a new release (see CONTRIBUTING.md, Immutable releases)." >> "$GITHUB_OUTPUT"
+          elif [ "$IMMUTABLE" = "true" ]; then
+            echo "tier=unverified" >> "$GITHUB_OUTPUT"
+            echo "message=The release is immutable, but the .phar has no valid SLSA attestation. It will be listed as Unverified. For Verified build, build with pmmp-plugin-actions and attest: true." >> "$GITHUB_OUTPUT"
+          else
+            echo "tier=unverified" >> "$GITHUB_OUTPUT"
+            echo "message=No valid SLSA attestation and the release is not immutable. It will be listed as Unverified. For Verified build, use pmmp-plugin-actions with attest: true and enable immutable releases (see CONTRIBUTING.md)." >> "$GITHUB_OUTPUT"
           fi
 
       # ── PHP security scan of the submitted plugin ─────────────────────────
@@ -838,6 +876,8 @@ jobs:
           PLUGIN_REPO: ${{ steps.get-submission.outputs.plugin_repo }}
           ATTESTATION_TIER: ${{ steps.check-attestation.outputs.tier }}
           ATTESTATION_MESSAGE: ${{ steps.check-attestation.outputs.message }}
+          ATTESTATION_ATTESTED: ${{ steps.check-attestation.outputs.attested }}
+          ATTESTATION_IMMUTABLE: ${{ steps.check-attestation.outputs.immutable }}
         run: |
           set -uo pipefail
 
@@ -859,6 +899,8 @@ jobs:
               "attestation": {
                   "tier": os.environ.get("ATTESTATION_TIER", "unknown"),
                   "message": os.environ.get("ATTESTATION_MESSAGE", ""),
+                  "attested": os.environ.get("ATTESTATION_ATTESTED", "") == "true",
+                  "immutable": os.environ.get("ATTESTATION_IMMUTABLE", "") == "true",
               },
               "php_security": {
                   "scan_status": "failed",
@@ -910,6 +952,8 @@ jobs:
                   "attestation": {
                       "tier": os.environ.get("ATTESTATION_TIER", "unknown"),
                       "message": os.environ.get("ATTESTATION_MESSAGE", ""),
+                      "attested": os.environ.get("ATTESTATION_ATTESTED", "") == "true",
+                      "immutable": os.environ.get("ATTESTATION_IMMUTABLE", "") == "true",
                   },
                   "php_security": {
                       "scan_status": "failed",
@@ -954,6 +998,8 @@ jobs:
               "attestation": {
                   "tier": os.environ.get("ATTESTATION_TIER", "unknown"),
                   "message": os.environ.get("ATTESTATION_MESSAGE", ""),
+                  "attested": os.environ.get("ATTESTATION_ATTESTED", "") == "true",
+                  "immutable": os.environ.get("ATTESTATION_IMMUTABLE", "") == "true",
               },
               "php_security": {
                   "scan_status": scan_status,

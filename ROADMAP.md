@@ -130,12 +130,13 @@ Site:
 **Goal**: "Verified build" means the reviewed `.phar` cannot be swapped later. Design: ARCHITECTURE §5.4. Re-read §6 (security model) before touching any workflow here.
 
 - [x] Schema: add `attested`, `immutable`, `asset_digest`, `unavailable_reason` to `schema/plugin-entry.schema.json` (optional/nullable so existing entries stay valid; fix `build_tier` `type`/`enum` while there).
-- [ ] `validate-pr.yml` / `post-security-report.yml`: show `attested`, `immutable` and the digest in the report; tell the submitter when a release is mutable and how to enable immutable releases.
+- [x] `validate-pr.yml` / `post-security-report.yml`: show `attested`, `immutable` and the digest in the report; tell the submitter when a release is mutable and how to enable immutable releases.
 - [x] `approve-pr.yml`: store `immutable`, `attested`, `asset_digest` (sha256 of the downloaded `.phar`, cross-checked with the API `digest` when present); `immutable` is true only when the API boolean is true **and** `gh release verify-asset` passes; `build_tier = verified` only when `attested` and `immutable` are both true; mutable releases are still accepted as unverified.
 - [x] `sync-index.yml`: compare the approved asset's `digest` and `immutable`; on mismatch set `unavailable: true` + `unavailable_reason: "asset-changed"`; never raise a badge; list assets without a `digest` in the log.
 - [ ] Backfill workflow for entries approved before this phase (maintainer-triggered `workflow_dispatch`, no automatic upgrade).
 - [ ] Site: badge/detail text that says why a plugin is unverified, and the unavailable reason (`StatusBadge`, plugin detail).
-- [ ] Docs: `CONTRIBUTING.md` section on enabling immutable releases; coordinate the draft → upload → publish flow in `axolotl-pm/pmmp-plugin-actions` (separate repo).
+- [x] Docs: `CONTRIBUTING.md` section on enabling immutable releases.
+- [ ] Coordinate the draft → upload → publish flow in `axolotl-pm/pmmp-plugin-actions` (separate repo; without it, plugins built by that action cannot reach "Verified build" on an immutable repo).
 
 ---
 

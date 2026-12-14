@@ -123,6 +123,9 @@ jobs:
           attestation_tier = attestation.get('tier', 'unknown')
           attestation_message = attestation.get('message', '')
 
+          def yes_no(value):
+              return 'yes' if value is True else 'no' if value is False else 'unknown'
+
           if attestation_tier == 'verified':
               attestation_icon = '&#10004;'
               attestation_status = 'Verified'
@@ -158,12 +161,13 @@ jobs:
               '',
               '***',
               '',
-              '### Attestation Check',
+              '### Verified Build Check',
               f'{attestation_icon} **Status:** {attestation_status}',
+              f"Signed build provenance: **{yes_no(attestation.get('attested'))}** · Immutable release: **{yes_no(attestation.get('immutable'))}**",
               '',
               compact(attestation_message, 1000),
               '',
-              '> For the best security rating, use [pmmp-plugin-actions](https://github.com/axolotl-pm/pmmp-plugin-actions) for your CI/CD pipeline.',
+              '> A "Verified build" needs both: build with [pmmp-plugin-actions](https://github.com/axolotl-pm/pmmp-plugin-actions) and publish from a repository with immutable releases enabled (see CONTRIBUTING.md). Without them the plugin is still accepted, as Unverified.',
               '',
               '***',
               '',

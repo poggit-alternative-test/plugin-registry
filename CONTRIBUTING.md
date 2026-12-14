@@ -97,7 +97,7 @@ Your plugin repository must:
    - Security scan (Semgrep PHP analysis)
 
 2. **Security report** — A report is posted as a PR comment with:
-   - Attestation check result
+   - Verified build check: signed build provenance and immutable release, each yes or no
    - PHP security findings (errors block approval)
 
 3. **Maintainer review** — A maintainer reviews and adds the `approved` label
@@ -158,7 +158,7 @@ To be listed in the registry, a plugin must:
 - Have a valid **`plugin.yml`** in the repository root
 - Have at least one **GitHub Release** with a **`.phar`** file
 
-There is no requirement that the `.phar` be built in any particular way. Plugins built with `pmmp-plugin-actions` + `attest: true` receive a "Verified build" badge. All other plugins are listed with an "Unverified" badge.
+There is no requirement that the `.phar` be built in any particular way or that your releases are immutable. Plugins that meet **both** conditions below receive a "Verified build" badge. All other plugins are still listed, with an "Unverified" badge.
 
 ---
 
@@ -166,10 +166,39 @@ There is no requirement that the `.phar` be built in any particular way. Plugins
 
 | Badge | Requirement |
 |-------|-------------|
-| **Verified build** | Built with `pmmp-plugin-actions` + `attest: true` (SLSA attestation verified) |
-| **Unverified** | No valid SLSA attestation |
+| **Verified build** | **Both:** built with `pmmp-plugin-actions` + `attest: true` (valid SLSA attestation) **and** published as an [immutable release](#immutable-releases) |
+| **Unverified** | Anything else: no valid SLSA attestation, or a release that can still be changed |
 
 Note: `github-actions[bot]` is not treated as a trust signal because it can be impersonated by anyone. Only SLSA attestation provides cryptographic proof of build origin.
+
+---
+
+## Immutable releases
+
+An attestation proves where a `.phar` was built, but not that it stays the same. Without immutability, the owner of a repository could delete the asset after a maintainer reviewed it and upload a different file under the same tag. Immutable releases close that gap: once a release is published, GitHub locks its tag and assets so they cannot be changed or deleted. That is why "Verified build" requires one.
+
+### Turn it on
+
+1. In your plugin repository open **Settings → General → Releases** and enable **immutable releases** (an organization owner can also enable it for the whole organization).
+2. It only applies to releases published **after** you enable it. Publish a **new** release (a new tag) and submit that one. Older releases stay mutable.
+3. Attach the `.phar` **before** you publish. For a release you create by hand: save it as a **draft**, upload the `.phar`, then publish. A release workflow must do the same (create a draft, upload assets, publish); it can no longer add assets to a release that is already published.
+
+### What changes for you
+
+- Assets and tags of an immutable release can't be edited or deleted afterward. To fix a bug, publish a new version and submit it.
+- The registry stores the checksum (sha256) of the file it approved and compares it on every sync. If the file ever differs, the plugin is taken offline until a maintainer reviews it again.
+
+### Check it yourself
+
+```
+gh release verify-asset --repo owner/repo vX.Y.Z path/to/Plugin.phar
+```
+
+This succeeds only for an immutable release whose file matches GitHub's signed record. It is the same check the registry runs.
+
+### Not using it?
+
+Your plugin is still accepted and listed as **Unverified**. The plugin page tells visitors which condition is missing.
 
 ---
 
