@@ -283,6 +283,7 @@ jobs:
           import re
           import base64
           import hashlib
+          import sys
           import urllib.request
           from datetime import datetime, timezone
 
@@ -291,7 +292,21 @@ jobs:
           pr_number = os.environ.get('PR_NUMBER', '')
           gh_token = os.environ.get('GH_TOKEN', '')
 
-          valid_categories = ["admin", "economy", "chat", "world", "protection", "gameplay", "fun", "api", "tools", "misc"]
+          # Categories and subcategories come from data/taxonomy.json (ARCHITECTURE §5.5). This job checked out the
+          # base branch with the submission already merged, so both the file and the checking code are the
+          # maintainer-reviewed copies, not anything a pull request could change on its own.
+          sys.path.insert(0, 'scripts')
+          import taxonomy as tx
+          try:
+              with open('data/taxonomy.json', encoding='utf-8') as tf:
+                  taxonomy_data = json.load(tf)
+          except (OSError, ValueError) as exc:
+              print(f"::error::Cannot read data/taxonomy.json: {exc}")
+              sys.exit(1)
+          taxonomy_problems = tx.check_taxonomy(taxonomy_data)
+          if taxonomy_problems:
+              print('::error::data/taxonomy.json is malformed: ' + '; '.join(taxonomy_problems))
+              sys.exit(1)
 
           def gh_api(path):
               """Make authenticated GitHub API request"""
@@ -340,15 +355,21 @@ jobs:
               category = submission.get('category', '')
               icon_path = submission.get('icon_path')
               keywords = submission.get('keywords', [])
+              extra_categories = submission.get('extra_categories')
+              subcategories = submission.get('subcategories')
 
               # Validate
               if not repo_url:
                   errors.append(f"{filepath}: repo_url is required")
                   continue
 
-              if category not in valid_categories:
-                  errors.append(f"{filepath}: invalid category '{category}'")
+              class_errors = tx.classification_errors(taxonomy_data, category, extra_categories, subcategories)
+              if class_errors:
+                  for problem in class_errors:
+                      errors.append(f"{filepath}: {problem}")
                   continue
+              extra_categories = list(extra_categories or [])
+              subcategories = list(subcategories or [])
 
               # Parse owner/repo
               parts = repo_url.replace('https://github.com/', '').split('/')
@@ -358,6 +379,8 @@ jobs:
 
               print(f"  repo: {plugin_id}")
               print(f"  category: {category}")
+              print(f"  extra_categories: {extra_categories}")
+              print(f"  subcategories: {subcategories}")
 
               # Detect fork using GitHub API
               fork = False
@@ -772,6 +795,11 @@ jobs:
                   entry['api'] = api_list
                   entry['author'] = author_list
                   entry['description'] = description
+                  # A re-submission is the new truth for classification: if the category changes, old subcategories
+                  # (which belonged to the old one) must not survive, so the three fields are replaced together.
+                  entry['category'] = category
+                  entry['extra_categories'] = extra_categories
+                  entry['subcategories'] = subcategories
                   entry['download_url'] = download_url
                   entry['download_count'] = download_count
                   entry['download_total'] = download_total
@@ -810,6 +838,8 @@ jobs:
                       'author': author_list,
                       'description': description,
                       'category': category,
+                      'extra_categories': extra_categories,
+                      'subcategories': subcategories,
                       'icon_path': icon_path,
                       'icon_url': icon_url,
                       'repo_url': repo_url,

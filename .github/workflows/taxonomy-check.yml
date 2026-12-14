@@ -1,0 +1,27 @@
+name: Check Taxonomy
+
+# Runs only when the taxonomy or its checking code changes. A maintainer reviews those PRs anyway;
+# this catches typos (duplicate ids, bad ids, missing labels) before they reach the review.
+on:
+  pull_request:
+    paths:
+      - data/taxonomy.json
+      - scripts/taxonomy.py
+      - tests/test_taxonomy.py
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Taxonomy is well formed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check data/taxonomy.json
+        run: python3 scripts/taxonomy.py check data/taxonomy.json
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v

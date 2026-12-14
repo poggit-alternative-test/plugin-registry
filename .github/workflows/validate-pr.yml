@@ -124,6 +124,36 @@ jobs:
           fi
           echo "✓ Exactly one submission file found"
 
+      # ── Load the taxonomy (and its checking code) from the BASE branch ────────
+      # The checkout above is the PR head, and a submitter controls every file in it. If the
+      # taxonomy were read from there, a PR could add a subcategory and use it in the same PR.
+      # So both data/taxonomy.json and scripts/taxonomy.py come from the base branch via the API.
+      # (Also means PRs branched before these files existed still validate.)
+      - name: Load taxonomy from the base branch
+        id: taxonomy
+        if: steps.find-files.outputs.files != '' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TAXONOMY_DIR: ${{ runner.temp }}/taxonomy-base
+        run: |
+          set -eo pipefail
+          mkdir -p "$TAXONOMY_DIR"
+          for f in data/taxonomy.json scripts/taxonomy.py; do
+            if ! gh api "repos/$GITHUB_REPOSITORY/contents/$f?ref=$BASE_REF" --jq .content | base64 -d > "$TAXONOMY_DIR/$(basename "$f")"; then
+              echo "::error::$f is missing on the base branch ($BASE_REF), so categories cannot be validated."
+              exit 1
+            fi
+          done
+          python3 "$TAXONOMY_DIR/taxonomy.py" check "$TAXONOMY_DIR/taxonomy.json"
+
+          # The taxonomy is changed by its own, maintainer-reviewed PR, never together with a submission.
+          if gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' | grep -qx 'data/taxonomy.json'; then
+            echo "::error::This PR changes data/taxonomy.json together with a plugin submission. Open the taxonomy change as its own PR."
+            exit 1
+          fi
+
       # ── Validate each submission file ──────────────────────────────────────
       # Only run if submission files exist
       - name: Validate submission files
@@ -131,10 +161,10 @@ jobs:
         if: steps.find-files.outputs.files != ''
         env:
           FILES: ${{ steps.find-files.outputs.files }}
+          TAXONOMY_DIR: ${{ runner.temp }}/taxonomy-base
         run: |
           set -e
 
-          VALID_CATEGORIES="admin economy chat world protection gameplay fun api tools misc"
           ERRORS=0
 
           for FILE in $FILES; do
@@ -156,9 +186,9 @@ jobs:
           import os
           import re
           import yaml
+          import json
 
           FILE = os.environ.get('FILE', '$FILE')
-          VALID_CATEGORIES = '$VALID_CATEGORIES'.split()
 
           errors = []
 
@@ -183,14 +213,22 @@ jobs:
               repo = parts[1].rstrip('/') if len(parts) > 1 else ''
               print(f"  parsed: owner={owner}, repo={repo}")
 
-          # ── Required: category ──────────────────────────────────────────────
-          category = data.get('category', '')
-          if not category:
-              errors.append("category is required")
-          elif category not in VALID_CATEGORIES:
-              errors.append(f"category must be one of: {' '.join(VALID_CATEGORIES)}")
+          # ── Required: category. Optional: extra_categories, subcategories ──────────
+          # Checked against data/taxonomy.json from the BASE branch (see the "Load taxonomy" step).
+          sys.path.insert(0, os.environ['TAXONOMY_DIR'])
+          import taxonomy as tx
+          with open(os.path.join(os.environ['TAXONOMY_DIR'], 'taxonomy.json'), encoding='utf-8') as tf:
+              taxonomy_data = json.load(tf)
+          class_errors = tx.classification_errors(
+              taxonomy_data, data.get('category'), data.get('extra_categories'), data.get('subcategories'))
+          if class_errors:
+              errors.extend(class_errors)
           else:
-              print(f"  category: {category} ✓")
+              print(f"  category: {data.get('category')} ✓")
+              if data.get('extra_categories'):
+                  print(f"  extra_categories: {', '.join(data['extra_categories'])} ✓")
+              if data.get('subcategories'):
+                  print(f"  subcategories: {', '.join(data['subcategories'])} ✓")
 
           # ── Optional: icon_path ─────────────────────────────────────────────
           icon_path = data.get('icon_path', '')

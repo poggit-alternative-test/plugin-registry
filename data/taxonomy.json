@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "admin",
+      "label": "Administration",
+      "description": "Administration and server management",
+      "subcategories": [
+        { "id": "moderation", "label": "Moderation" },
+        { "id": "permissions", "label": "Permissions & ranks" },
+        { "id": "logging", "label": "Logging" },
+        { "id": "backup", "label": "Backups" },
+        { "id": "server-management", "label": "Server management" }
+      ]
+    },
+    {
+      "id": "economy",
+      "label": "Economy",
+      "description": "Economy, shops, currencies",
+      "subcategories": [
+        { "id": "currency", "label": "Currency" },
+        { "id": "shops", "label": "Shops" },
+        { "id": "jobs", "label": "Jobs" },
+        { "id": "trading", "label": "Trading & auctions" },
+        { "id": "banking", "label": "Banking" }
+      ]
+    },
+    {
+      "id": "chat",
+      "label": "Chat",
+      "description": "Chat formatting, channels, ranks",
+      "subcategories": [
+        { "id": "formatting", "label": "Formatting" },
+        { "id": "channels", "label": "Channels" },
+        { "id": "chat-filter", "label": "Chat filter" },
+        { "id": "messaging", "label": "Private messages" },
+        { "id": "announcements", "label": "Announcements" }
+      ]
+    },
+    {
+      "id": "world",
+      "label": "World",
+      "description": "World generation, editing, management",
+      "subcategories": [
+        { "id": "generation", "label": "Generation" },
+        { "id": "editing", "label": "Editing" },
+        { "id": "management", "label": "World management" },
+        { "id": "teleport", "label": "Teleport & warps" }
+      ]
+    },
+    {
+      "id": "protection",
+      "label": "Protection",
+      "description": "Claim systems, anti-grief",
+      "subcategories": [
+        { "id": "land-claims", "label": "Land claims" },
+        { "id": "anti-grief", "label": "Anti-grief" },
+        { "id": "anti-cheat", "label": "Anti-cheat" },
+        { "id": "rollback", "label": "Rollback" }
+      ]
+    },
+    {
+      "id": "gameplay",
+      "label": "Gameplay",
+      "description": "Game modes, minigames, RPG",
+      "subcategories": [
+        { "id": "minigames", "label": "Minigames" },
+        { "id": "pvp", "label": "PvP" },
+        { "id": "rpg", "label": "RPG" },
+        { "id": "quests", "label": "Quests" },
+        { "id": "kits", "label": "Kits" },
+        { "id": "crates", "label": "Crates & rewards" }
+      ]
+    },
+    {
+      "id": "content",
+      "label": "Custom content",
+      "description": "Custom furniture, mobs, items, blocks and models",
+      "subcategories": [
+        { "id": "furniture", "label": "Furniture" },
+        { "id": "custom-mobs", "label": "Custom mobs" },
+        { "id": "custom-items", "label": "Custom items" },
+        { "id": "custom-blocks", "label": "Custom blocks" },
+        { "id": "models-skins", "label": "Models & skins" },
+        { "id": "resource-packs", "label": "Resource packs" }
+      ]
+    },
+    {
+      "id": "fun",
+      "label": "Fun",
+      "description": "Entertainment, custom features",
+      "subcategories": [
+        { "id": "cosmetics", "label": "Cosmetics" },
+        { "id": "particles", "label": "Particles & effects" },
+        { "id": "pets", "label": "Pets" },
+        { "id": "emotes", "label": "Emotes" }
+      ]
+    },
+    {
+      "id": "api",
+      "label": "API / Library",
+      "description": "Libraries, frameworks, virions",
+      "subcategories": [
+        { "id": "forms-ui", "label": "Forms & UI" },
+        { "id": "database", "label": "Database" },
+        { "id": "commands", "label": "Commands" },
+        { "id": "events", "label": "Events" },
+        { "id": "utilities", "label": "Utilities" }
+      ]
+    },
+    {
+      "id": "tools",
+      "label": "Tools",
+      "description": "Utilities, developer tools",
+      "subcategories": [
+        { "id": "hud", "label": "Scoreboard & HUD" },
+        { "id": "discord", "label": "Discord & web" },
+        { "id": "developer-tools", "label": "Developer tools" },
+        { "id": "voting", "label": "Voting" },
+        { "id": "performance", "label": "Performance" }
+      ]
+    },
+    {
+      "id": "misc",
+      "label": "Miscellaneous",
+      "description": "Everything else",
+      "subcategories": []
+    }
+  ]
+}

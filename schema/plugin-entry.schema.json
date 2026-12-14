@@ -23,6 +23,14 @@
 
   "additionalProperties": false,
 
+  "definitions": {
+    "taxonomyId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "description": "An id from data/taxonomy.json: lowercase kebab-case."
+    }
+  },
+
   "properties": {
     "id": {
       "type": "string",
@@ -86,9 +94,24 @@
     },
 
     "category": {
-      "type": "string",
-      "enum": ["admin", "economy", "chat", "world", "protection", "gameplay", "fun", "api", "tools", "misc"],
-      "description": "Axolotl-defined category assigned at submission time and approved by a maintainer."
+      "$ref": "#/definitions/taxonomyId",
+      "description": "Main category id, assigned at submission time and approved by a maintainer. It must exist in data/taxonomy.json: the registry workflows check that (the schema cannot, the list lives in the data file)."
+    },
+
+    "extra_categories": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/taxonomyId" },
+      "maxItems": 2,
+      "uniqueItems": true,
+      "description": "Other category ids for a plugin that spans several areas. Never repeats `category`. Absent on entries approved before subcategories existed (treated as empty)."
+    },
+
+    "subcategories": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/taxonomyId" },
+      "maxItems": 5,
+      "uniqueItems": true,
+      "description": "Subcategory ids from data/taxonomy.json. Each must belong to `category` or to one of `extra_categories`. Set at approval time; the sync workflow never changes it. Absent on older entries (treated as empty)."
     },
 
     "keywords": {
