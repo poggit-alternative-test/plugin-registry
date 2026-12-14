@@ -109,11 +109,12 @@ These require a human logged into GitHub — Claude cannot do these for you:
 ### Known issues / follow-ups (NOT yet fixed — found in the audit)
 
 `validate-pr.yml` / `post-security-report.yml` / `approve-pr.yml`:
+- [ ] The submit permission check can only really pass when the PR author's login equals the repository owner: for anyone else the collaborators API answers 403 ("Must have push access to view collaborator permission") to the registry's token, which is treated as a warning, so collaborators and organization members are not verified. It also compares against `push`, a value that API never returns (it returns `write`). Decide how submissions should prove control of a repository (the same limitation shaped ARCHITECTURE §5.6).
 - [ ] Permission check is bypassed for repos that are forks (the `is_fork and parent` branch allows them without owner/collaborator verification), and a 403 from the collaborator API is only a warning.
 - [ ] §7 rejection is not enforced: missing `plugin.yml`, no stable release, or no `.phar` only emit annotations (no `exit 1`); `approve-pr` then fails *after* the PR is already merged.
 - [ ] §6.3 violations: `${{ steps.*.outputs.* }}` is interpolated into `run:` (files list, and `plugin_repo` taken from the submitter's YAML without the regex check); `$FILE` is expanded into Python source via an unquoted heredoc; workflow-level `permissions` include unused `security-events: write` and `id-token: write`.
 - [ ] The security report is produced by a workflow a fork PR can modify (`pull_request` uses the PR's own workflow file), so `security-report.json` can be forged; for fork PRs `workflow_run.pull_requests` is usually empty, so the comment may never post. Treat the report as advisory; the human review gate is the only real control.
-- [ ] `approve-pr` does not re-run the permission check or the Semgrep scan despite Phase 3 saying it re-runs the Phase 2 checks; re-submission does not update `name`/`category`.
+- [ ] `approve-pr` does not re-run the permission check or the Semgrep scan despite Phase 3 saying it re-runs the Phase 2 checks; re-submission does not update `name` (it now updates `category`, `extra_categories` and `subcategories`, Phase 10).
 - [ ] `sync-index` marks entries `unavailable` on transient API errors (rate limit / 5xx), and its result order changes every run (`as_completed`), causing noisy diffs. `sync-index`, `approve-pr` and `featured-monitor` all push to `data/index.json` without rebasing.
 - [ ] `download_total` sums all stable releases instead of only the tags in `all_tags` (ARCHITECTURE §5.3 says "submitted"); `approve-pr` excludes `nightly` tags from it while `sync-index` does not.
 - [ ] `schema/plugin-entry.schema.json` is not used by any workflow, and `build_tier` is declared `type: string` while its `enum` allows `null` (covered by Phase 9).
@@ -137,6 +138,40 @@ Site:
 - [ ] Site: badge/detail text that says why a plugin is unverified, and the unavailable reason (`StatusBadge`, plugin detail).
 - [x] Docs: `CONTRIBUTING.md` section on enabling immutable releases.
 - [ ] Coordinate the draft → upload → publish flow in `axolotl-pm/pmmp-plugin-actions` (separate repo; without it, plugins built by that action cannot reach "Verified build" on an immutable repo).
+
+## Phase 10 — Subcategories and `taxonomy.json`
+
+**Goal**: plugins have a main category, up to 2 extra categories and up to 5 subcategories, categories and subcategories live in one file, and `/plugins` can filter by them. Design: ARCHITECTURE §5.5. Re-read §6 before touching any workflow here (the taxonomy must be read from the base branch, never from the PR head).
+
+- [ ] `data/taxonomy.json`: all categories (existing 10 + `content`) with their subcategories; reviewed by the owner before anything depends on it.
+- [x] Schema: `category` becomes an id pattern instead of an `enum`; add `extra_categories` (array of id patterns, `maxItems: 2`, `uniqueItems`) and `subcategories` (`maxItems: 5`, `uniqueItems`). Add a consistency check for `taxonomy.json` (unique ids, valid shape) that runs on PRs touching it.
+- [x] `validate-pr.yml`: read the taxonomy from the base branch via the Contents API, validate `category` / `extra_categories` / `subcategories` (membership, limits, no duplicates, each subcategory belongs to a chosen category), reject with the list of valid ids. Remove the hard-coded `VALID_CATEGORIES`.
+- [x] `approve-pr.yml`: validate again against the base-branch taxonomy; write `category`, `extra_categories` and `subcategories` for new entries **and on re-submission**; remove the hard-coded list.
+- [x] Docs: `CONTRIBUTING.md` and `submissions/README.md` describe `extra_categories` and `subcategories` and point to `data/taxonomy.json` instead of copying the category table.
+- [x] Site: fetch and cache `taxonomy.json`; `PluginEntry.extra_categories` / `subcategories`; `/plugins` category (main or extra) → subcategory chips with `?sub=` (all must match); category and subcategory links on the plugin page; graceful fallback when the taxonomy cannot be fetched; mock data with subcategories.
+
+## Phase 11 — Removing a plugin (unsubmit)
+
+**Goal**: an author, or a maintainer, can take a plugin out of the registry through a fork + PR, with a maintainer's `approved` label. Design: ARCHITECTURE §5.6. Re-read §6 before touching any workflow here.
+
+- [x] Shared logic in `scripts/removal.py` (parse and check a request: strict `owner/repo`, `reason` limits, entry exists, requester classification, commit message) with unit tests in `tests/`.
+- [x] `validate-removal.yml` on PRs that touch `removals/`: exactly one request file and nothing else in the PR; the entry exists; classify the requester (`owner` or `needs-confirmation`, never an error); clear error messages. It takes `scripts/removal.py` and `data/index.json` from the base branch, not from the PR.
+- [x] `approve-removal.yml` (after `auto-approve`, `workflow_run` + `workflow_dispatch` with a PR number): re-check everything from the merged PR, remove the entry from `data/index.json`, delete the request file, commit with the reason flattened to one line; `contents: write` only in the write job.
+- [x] Docs: `removals/README.md` (format) and a "Removing your plugin" section in `CONTRIBUTING.md`.
+- [x] Check that `approve-pr` and `validate-pr` stay harmless for a removal PR (no submission file to process). Checked: `approve-pr`'s processing step leaves `data/index.json` byte-identical when there is no submission file (so it cannot overwrite a removal that lands at the same time); `validate-pr` skips every step after "Not a plugin submission" (read from its `if:` conditions, not run on GitHub).
+
+## Phase 12 — Repository identity (`repo_id`: renames and name reuse)
+
+**Goal**: a renamed or transferred repository is followed automatically, and a stranger taking over an old name cannot replace an approved plugin. Design: ARCHITECTURE §5.7. Re-read §6 before touching any workflow here; this phase changes the "sync never modifies `download_url`" rule in a scoped way.
+
+- [ ] Schema: `repo_id` (integer, minimum 1, optional) and `repo-changed` in the `unavailable_reason` enum.
+- [ ] `approve-pr.yml`: record `repo_id` (the repository info is already fetched for fork detection); match an existing entry by `repo_id` then `id` (so a renamed repository updates the entry instead of duplicating it); reject the same `id` with a different `repo_id`.
+- [ ] `validate-pr.yml`: the same two messages, using the base branch's index.
+- [ ] `sync-index.yml`: look up by `repo_id`; follow a rename (`repo_url`, and `download_url` only if the asset's digest still matches); 404 -> `repo-missing`; for entries without `repo_id`, `created_at` after `approved_at` -> `repo-changed`.
+- [ ] Backfill: record `repo_id` for old entries, refusing when the repository was created after approval.
+- [ ] `scripts/removal.py`: find an entry by `id` or by the current `repo_url`.
+- [ ] Site: use `repo_url` (never `id`) for the GitHub link, the releases link, the README and the icon; show the `repo-changed` reason; mock data with a renamed repository.
+- [ ] Docs: a short "Renaming your repository" section in `CONTRIBUTING.md`.
 
 ---
 

@@ -36,6 +36,8 @@ Your plugin repository must:
    # submissions/owner-repo.yaml
    repo_url: https://github.com/owner/repo
    category: economy
+   extra_categories: [gameplay]        # optional
+   subcategories: [shops, crates]      # optional
    icon_path: assets/icon.png
    keywords:
      - economy
@@ -61,29 +63,35 @@ Your plugin repository must:
 | Field | Type | Description |
 |-------|------|-------------|
 | `repo_url` | string | Full GitHub URL to your plugin repository |
-| `category` | string | One of the accepted categories |
+| `category` | string | Your plugin's **main** category (one id from [`data/taxonomy.json`](data/taxonomy.json)) |
 
 ### Optional Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
+| `extra_categories` | array | Up to 2 other categories, if your plugin spans several areas |
+| `subcategories` | array | Up to 5 subcategories that describe what it does more precisely |
 | `icon_path` | string | Path to icon in your repo (e.g., `assets/icon.png`) |
 | `keywords` | array | Search keywords (max 10) |
 
-### Categories
+### Categories and subcategories
 
-| Category | Description |
-|----------|-------------|
-| `admin` | Administration and server management |
-| `economy` | Economy, shops, currencies |
-| `chat` | Chat formatting, channels, ranks |
-| `world` | World generation, editing, protection |
-| `protection` | Claim systems, anti-grief |
-| `gameplay` | Game modes, minigames, RPG |
-| `fun` | Entertainment, custom features |
-| `api` | Libraries, frameworks, virions |
-| `tools` | Utilities, developer tools |
-| `misc` | Everything else |
+The accepted values live in one file: [`data/taxonomy.json`](data/taxonomy.json). Each category has an `id`, a description and its own list of subcategories (for example `economy` has `currency`, `shops`, `jobs`, ...). Use the `id`, not the label.
+
+- **`category`** is the one place your plugin mainly belongs. It is the category shown on your plugin's card and page.
+- **`extra_categories`** (optional, at most 2) is for a plugin that really covers more than one area, for example crates with a shop. It will also show up when people filter by those categories. Don't repeat the main category.
+- **`subcategories`** (optional, at most 5) narrow things down so people can find exactly what they need, such as `furniture` or `jobs`. Each one must belong to your main category or to one of your extra categories. If you want `crates` (a Gameplay subcategory) on an Economy plugin, add `gameplay` to `extra_categories`.
+
+Pick what is true, not everything that might fit: people filter by these, and a maintainer reviews them with the rest of your submission. `keywords` are different: free search words that are not checked against the list.
+
+```yaml
+# a furniture plugin that also adds custom items
+category: content
+extra_categories: [gameplay]
+subcategories: [furniture, custom-items, crates]
+```
+
+If a value is wrong, validation fails and says why, for example: *subcategory "crates" belongs to "gameplay", which is not one of this plugin's categories (economy). Add "gameplay" to extra_categories or remove "crates"*. A category or subcategory you need is missing? Open an issue or a PR that changes `data/taxonomy.json` **on its own**; it can't be combined with a plugin submission.
 
 ---
 
@@ -134,7 +142,8 @@ You can submit the same plugin again for version updates:
 1. Create a new PR with a submission file
 2. The approval workflow detects the existing entry
 3. Your entry is **updated** (not duplicated)
-4. The submission file is deleted
+4. `category`, `extra_categories` and `subcategories` are **replaced** by what your new submission says, so repeat the ones you want to keep
+5. The submission file is deleted
 
 ---
 
@@ -146,6 +155,34 @@ Maintainers can mark plugins as "featured" by adding the `featured` label to the
 - Maximum **10** featured plugins at a time
 - The oldest featured plugin is automatically unfeatured when a new one is added
 - The `featured` label only takes effect after the PR is merged (not while it's still under review)
+
+---
+
+## Removing your plugin
+
+You can take your plugin out of the registry at any time, and so can a maintainer (for example for a security problem).
+
+1. **Fork** this repository and add a file in the `removals/` folder:
+   ```yaml
+   # removals/owner-repo.yaml
+   repo_url: https://github.com/owner/repo
+   reason: No longer maintained      # optional, one line
+   ```
+2. **Open a Pull Request** that contains **only that file**. A PR that also changes anything else is rejected.
+3. Validation checks that the plugin is in the registry and tells the maintainer who is asking.
+4. A maintainer adds the `approved` label. The plugin is then removed from the index automatically, and the request file is deleted again.
+
+**Who can ask.** If the repository is under your own GitHub account (your login is the owner in `repo_url`), the check recognizes you. If it belongs to an organization, or you are a collaborator, GitHub does not let the registry check your access, so the maintainer will ask you to confirm in the pull request before approving. This is normal, not an error.
+
+**What removal does and does not do**
+- Your repository and your releases are not touched, only the registry's entry is removed.
+- You can submit the plugin again later, as a new submission. There is no waiting period.
+- The `reason` is kept only in the git history, not shown on the site, so don't write anything private in it.
+- If the plugin is featured, it also leaves the featured list.
+
+**Is your plugin marked "Unavailable"?** That means its repository or release can't be reached, or its file changed after review. It stays listed with that status in case the problem is temporary. If it is gone for good, ask for removal the same way.
+
+Common messages: *a removal PR must contain exactly one file* (remove everything else from the PR), *"owner/repo" is not in the registry* (check the `repo_url`), *repo_url must look like https://github.com/owner/repo*.
 
 ---
 

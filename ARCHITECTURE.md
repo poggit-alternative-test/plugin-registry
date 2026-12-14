@@ -27,6 +27,8 @@ These decisions were reached after extensive discussion — treat them as
 **constraints**, not suggestions:
 
 - **Scope is Axolotl-PM plugins only.** PocketMine-MP plugins often run on Axolotl-PM, but since PocketMine-MP was archived there are many forks, and the registry deliberately narrows its focus to Axolotl-PM instead of trying to support all of them. User-facing copy, docs and (once defined) validation rules talk about Axolotl-PM, not PocketMine-MP. What exactly counts as an Axolotl-PM plugin (API version range, `plugin.yml` fields) is **not decided yet**: see the open items in ROADMAP.
+- **Categories and subcategories live in one file, `data/taxonomy.json`** (see §5.5). Workflows validate submissions against it and the site reads it at runtime, instead of copying the lists into every workflow, schema and component. A plugin has one **main** category, optionally up to two **extra** categories (a plugin can span several areas), and up to five subcategories that belong to those categories.
+- **Removing a plugin (unsubmit) uses the same rails as adding one**: a fork + Pull Request with a request file in `removals/`, and a maintainer adding the `approved` label. There is no automatic removal of any kind, not even for plugins whose repository disappeared (§5.6).
 - **Option A is chosen**: the system does **not** provide its own build service (unlike Poggit-CI). If a developer's plugin repo has no `.phar` in GitHub Releases yet, submission is automatically rejected with a message pointing to CI setup (see §7).
 - **Only public repositories** are eligible for registration. Private repos are filtered out at query level (`is:public`).
 - **No external authentication required** — this is a fully GitHub-native system. Developers submit via fork+PR, which provides authentication via their GitHub account.
@@ -34,7 +36,7 @@ These decisions were reached after extensive discussion — treat them as
 - **Approval is always manual**, done by a maintainer adding the `approved` label to the PR — there is no auto-merge path of any kind. The auto-approve workflow merges the PR upon label addition.
 - **Attestation (SLSA build provenance) is a bonus, not a requirement, and "Verified build" also requires an immutable release.** A plugin gets the "Verified build" badge only when, at approval time, (1) its `.phar` has a valid SLSA attestation from `axolotl-pm/pmmp-plugin-actions` **and** (2) the approved release is a GitHub *immutable release*. Anything else stays eligible but is marked "Unverified". Why: attestation proves where a file came from, but without immutability the owner can swap the `.phar` after a maintainer reviewed it. See §5.4.
 - **The registry index is generated periodically by a scheduled Action**, not queried live per site visitor (this avoids the 60 req/hour GitHub API rate limit for unauthenticated client-side calls).
-- **Sync workflow updates specific fields only**: `download_count`, `download_total`, `icon_path`, `icon_url`, `stargazers_count`, `unavailable`, `last_synced_at`. Fields that reflect approval-time state (`tag`, `version`, `download_url`, `build_tier`, `attestation_checked_at`, `all_tags`, `dev_build`, `attested`, `immutable`, `asset_digest`) are never updated by sync. Sync may only *downgrade* an entry (take it offline with `unavailable_reason`, see §5.4); it never upgrades a badge.
+- **Sync workflow updates specific fields only**: `download_count`, `download_total`, `icon_path`, `icon_url`, `stargazers_count`, `unavailable`, `last_synced_at`. Fields that reflect approval-time state (`tag`, `version`, `download_url`, `build_tier`, `attestation_checked_at`, `all_tags`, `dev_build`, `attested`, `immutable`, `asset_digest`) are never updated by sync. Sync may only *downgrade* an entry (take it offline with `unavailable_reason`, see §5.4); it never upgrades a badge. **One scoped exception:** when sync finds, through the immutable `repo_id`, that the *same* repository has been renamed or transferred, it updates `repo_url` and `download_url` (and nothing else of the approval-time state) to the repository's current name; see §5.7.
 - **Icon resolution is a three-tier fallback**: (1) developer-submitted `icon_path` is used if provided; (2) if `icon_path` is null/blank, check for `icon.png`; (3) if that returns 404, check for `assets/icon.png`; (4) if all fail, null (frontend uses default). `icon_url` in the index always reflects the highest-priority available tier. The raw.githubusercontent.com URL uses the literal `HEAD` segment (e.g. `/owner/repo/HEAD/assets/icon.png`); GitHub resolves this server-side to the current default branch, so no separate API call to look up the default branch is needed.
 
 ## 3. Repository structure
@@ -139,7 +141,9 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 ### 5.2 Fields in submission YAML file (developer-submitted)
 
 - `repo_url` (required) — GitHub URL to the plugin repository
-- `category` (required) — dropdown, list of categories defined by Axolotl
+- `category` (required) — the **main** category: one category id from `data/taxonomy.json`
+- `extra_categories` (optional) — up to 2 more category ids, for plugins that span several areas (§5.5)
+- `subcategories` (optional) — up to 5 subcategory ids, each belonging to `category` or to one of `extra_categories` (§5.5)
 - `icon_path` (optional) — relative path to the icon file inside the repo
 - `keywords` (optional) — search keywords (max 10)
 
@@ -154,9 +158,12 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
   "author": ["username", "contributorname"],
   "description": "A short description of what this plugin does.",
   "category": "economy",
+  "extra_categories": ["gameplay"],
+  "subcategories": ["shops", "currency", "crates"],
   "icon_path": "assets/icon.png",
   "icon_url": "https://raw.githubusercontent.com/owner/repo/HEAD/assets/icon.png",
   "repo_url": "https://github.com/owner/repo",
+  "repo_id": 123456789,
   "download_url": "https://github.com/owner/repo/releases/download/v1.2.0/Plugin.phar",
   "download_count": 1234,
   "download_total": 5678,
@@ -186,11 +193,13 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 - `download_total` — cumulative downloads across all stable releases (see the note below on how this differs from "submitted" releases)
 - `icon_path`, `icon_url` — re-resolved per 3-tier fallback
 - `stargazers_count` — from GitHub API
-- `unavailable` / `unavailable_reason` — marked true if repo/release inaccessible (`repo-missing`, `release-missing`) or if the approved asset's digest no longer matches (`asset-changed`, §5.4)
+- `unavailable` / `unavailable_reason` — marked true if repo/release inaccessible (`repo-missing`, `release-missing`), if the approved asset's digest no longer matches (`asset-changed`, §5.4), or if the repository at the entry's name is not the one that was approved (`repo-changed`, §5.7)
+- `repo_url`, `download_url` — **only** when a rename or transfer of the same repository is detected via `repo_id` (§5.7)
 - `last_synced_at` — timestamp of last sync
 
 **Fields NOT modified by sync workflow** (reflect approval-time state):
-- `tag`, `version`, `download_url` — reflect version at approval time
+- `id`, `repo_id` — the entry's stable key and the repository's immutable GitHub id (§5.7)
+- `tag`, `version` — reflect version at approval time; `download_url` too, except for the rename case above
 - `build_tier`, `attested`, `immutable`, `asset_digest`, `attestation_checked_at` — reflect attestation, release immutability and the file's sha256 at approval time
 - `all_tags`, `dev_build` — managed by approval workflow only
 - `approved_at` — never changes after first approval
@@ -225,6 +234,100 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 **What this does not cover.** The owner can still publish a *new* release; that is a different, unapproved version (`tag` is what was approved) and shows up only after a new submission. Repositories that never enabled immutable releases are simply "Unverified" (§7) and are still protected by the digest comparison, but the badge makes no promise about them.
 
 **Dependencies outside this repo.** The recommended build action (`axolotl-pm/pmmp-plugin-actions`) must publish its release in an immutable-friendly way (draft, upload assets, publish) and `CONTRIBUTING.md` must tell developers how to turn the setting on. Entries approved before this change have no `attested` / `immutable` / `asset_digest`, and the site shows them as "Unverified" until they are recorded. The maintainer-triggered `backfill-integrity.yml` workflow (dry run by default; `scripts/backfill_integrity.py`) checks the approved release of each such entry and records the three fields. It never raises a badge: an entry that was "verified" but does not have both conditions drops to "unverified", every other tier stays as it is, and getting "verified" for an entry that is not already needs a new approval. For an immutable release the recorded digest is exactly the file that was approved (GitHub locks a release from the day it is published). For a mutable release it is the file as it is on the day of the backfill, which nothing can prove is the file that was reviewed; the report says so.
+
+### 5.5 Taxonomy: categories and subcategories
+
+**Why.** Many plugins span several areas (a claim plugin with a shop, a crates plugin with an economy), and a single category is too coarse to find "a furniture plugin" or "a jobs plugin". So a plugin has one main category for display, may list up to two more categories, and narrows each with subcategories. New kinds of plugins (custom content such as furniture and custom mobs) get a proper place.
+
+**`data/taxonomy.json`** is the single source of truth, in the registry repo next to `index.json`:
+
+```json
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "economy",
+      "label": "Economy",
+      "description": "Economy, shops, currencies",
+      "subcategories": [{ "id": "shops", "label": "Shops" }, { "id": "currency", "label": "Currency" }]
+    }
+  ]
+}
+```
+
+- The order of the file is the display order. Ids are lowercase kebab-case and **unique across the whole file** (so a subcategory id never needs its category to be understood in a URL or in the index).
+- Labels and descriptions may change freely. **Ids are never renamed or reused for something else**: entries store ids. To retire one, stop offering it but keep it in the file with `"deprecated": true`; entries that still carry it keep working, and the site ignores ids it does not know.
+- `custom content` is a top-level category (`content`) with subcategories such as furniture, custom mobs, custom items, custom blocks, models & skins and resource packs.
+
+**Rules.**
+- `category` is the **main** category: required, one category id. It is the one shown wherever a single category is needed (cards, plugin page header).
+- `extra_categories` is optional: at most 2 ids, no duplicates, none equal to `category`.
+- `subcategories` is optional: at most 5 ids, no duplicates, and each must belong to `category` or to one of `extra_categories`.
+- A plugin counts as being in its main category **and** in every extra category: filtering by any of them lists it.
+- Anything else rejects the submission with a message listing the valid ids. `keywords` stay free-form search words and are unrelated.
+
+**Where each part reads it:**
+- `validate-pr` and `approve-pr` read `taxonomy.json` from the **base branch** of the registry (via the Contents API at the base ref), never from the PR head. A fork PR can edit any file it contains; if the workflow trusted the PR's copy, a submitter could add a subcategory to the taxonomy in the same PR that uses it. Changes to the taxonomy are ordinary maintainer-reviewed PRs.
+- `schema/plugin-entry.schema.json` can no longer list the categories as an `enum`; `category` becomes an id pattern, `extra_categories` an array of id patterns (max 2, unique) and `subcategories` an array of id patterns (max 5, unique). Membership is enforced by the workflows, and a consistency check for `taxonomy.json` itself (unique ids, valid shape) runs on any PR that touches it.
+- `approve-pr` writes `category`, `extra_categories` and `subcategories` on first approval **and on re-submission** (today a re-submission does not update `category`, see ROADMAP known issues). The sync workflow never modifies them: they are approval-time, maintainer-reviewed data.
+- The site fetches `taxonomy.json` at runtime, like `index.json`, and caches it per visit. If it cannot be fetched, the site falls back to the categories it finds in the index (id shown as the label) and hides the subcategory filter instead of breaking.
+
+**Site behaviour.**
+- `/plugins` filter: pick a category (a plugin matches if it is its main or an extra category), then the subcategories of that category appear as chips. Changing the category clears the chips. Selected subcategories are in the URL (`?category=economy&sub=shops,jobs`) and a plugin must have **all** of them: choosing more narrows the result.
+- The plugin page shows the main category, the extra categories and the subcategories as links to that filter. The Home category chips stay top-level only.
+
+**Existing entries** have no `extra_categories` or `subcategories` and are treated as empty lists; nothing needs backfilling. A maintainer or the author can add them with a re-submission.
+
+### 5.6 Removing a plugin (unsubmit)
+
+**Problem.** Once approved, a plugin stays in `data/index.json`. Authors need a way to take it down (abandoned, renamed, wrong repo, security issue), and maintainers need one for takedowns. A submission file cannot be reused for this: it is deleted right after approval, so there is nothing left to delete.
+
+**A removal request** is a file in `removals/`, opened as a PR exactly like a submission:
+
+```yaml
+# removals/owner-repo.yaml
+repo_url: https://github.com/owner/repo   # required: the registry entry to remove
+reason: No longer maintained              # optional, one line, at most 200 characters
+```
+
+**Rules (checked by `validate-removal`, checked again by `approve-removal`):**
+1. **One removal per PR, and nothing else in it.** The PR contains exactly one file under `removals/`: no submission, no taxonomy change, no edit to `data/index.json` or a workflow.
+2. **The entry must exist.** `repo_url` is turned into `owner/repo` with the same strict pattern used for submissions and matched, ignoring case, against the `id` of an entry in `data/index.json`. The `id` stays the key even if the repository is later renamed on GitHub.
+3. **Who is asking is classified, and only one case can be proven automatically.** GitHub does not let a workflow see the collaborators of someone else's repository (the API answers `403 Must have push access to view collaborator permission` to the registry's token), so "has push access to the plugin repository" cannot be checked. What can be proven is this: the PR author's login equals the owner part of `repo_url` (a user-owned repository; it still works if the repository has since been deleted, so a former owner can remove a dead entry). That request is classified **`owner`**. Every other request (an organization repository, a collaborator, a maintainer takedown) is accepted by validation but classified **`needs-confirmation`**: the check summary says so plainly, and it is **not** an error.
+4. **A maintainer decides, and the label is the confirmation.** As with a submission, nothing happens until a maintainer adds the `approved` label (§2). For `needs-confirmation` requests, adding it means the maintainer is satisfied that the requester controls the plugin (for example they belong to the organization that owns it) or that the maintainer is acting for a reason of their own (a security takedown). The existing `auto-approve` workflow merges the PR unchanged, since it only looks at the label.
+
+**What `approve-removal` does** (runs after the merge, like `approve-pr`): reads the merged PR's file list from the API, re-checks rules 1 and 2 and re-classifies the requester from the PR author recorded on GitHub (it does not trust the earlier validation), removes the entry from `data/index.json`, deletes the request file, and commits with a message that has the plugin id, the requester's login, how the requester was classified (`owner` or `needs-confirmation`) and the reason flattened to one line, so the history shows who asked and on what basis. It runs as two jobs: a read-only one that looks the PR up on GitHub, and a second one, the only one with `contents: write`, that applies the removal and pushes (after a rebase, retried, because another workflow may have pushed to the index meanwhile). Running it twice is harmless.
+
+**What removal does not do.**
+- It does not touch the plugin's repository or releases.
+- It does not block a later re-submission: submitting again later is an ordinary new submission, with no cooldown and no memory of the old entry.
+- It leaves no tombstone in the index; the reason lives only in git history and is not shown on the site.
+- A removed plugin that was featured simply frees its featured slot.
+
+**Entries that went dead** (repository deleted or made private, release removed, `asset-changed`) stay in the index as `unavailable` with their `unavailable_reason`, because that state can be temporary (a repository made private by mistake, an API error). A maintainer who decides one is gone for good removes it with the same request, using rule 3 (second or third case). There is deliberately no automatic pruning.
+
+**Security.** The file is untrusted input: it is parsed with `yaml.safe_load`, `repo_url` must match the strict `owner/repo` pattern, `reason` is limited in length and flattened before it reaches a commit message, and nothing from it is interpolated into a shell command (values pass through `env:` and argument lists). The only thing that makes the change effective is the maintainer's `approved` label.
+
+### 5.7 Repository identity: renames, transfers and name reuse
+
+**Problem.** An entry used to be identified only by the name `owner/repo`. On GitHub a repository can be renamed, an account can be renamed, and a repository can be transferred to another owner. The old name keeps redirecting for a while, but it can be **taken by someone else**: then every link built from the old name (download, README, icon, the sync's API calls) points at a stranger's repository, while the registry still shows the approved plugin. A submission under the new name would also have created a second entry for the same plugin.
+
+**Identity.** At approval the registry records **`repo_id`**, GitHub's numeric repository id (`id` in `GET /repos/{owner}/{repo}`). It never changes for the life of the repository, through renames and transfers. The entry's **`id`** (`owner/repo` as approved) stays the stable key of the entry: links like `/plugins/<id>`, bookmarks and the featured list do not break when the repository is renamed. Everything that talks to GitHub or builds a GitHub link uses the **current** name, which is `repo_url`, never `id`.
+
+**At submission** (`validate-pr` and `approve-pr`):
+- An existing entry is found by `repo_id` first, then by `id`. A re-submission of a renamed repository therefore **updates the existing entry** (its `repo_url` follows the new name, its `id` stays) instead of creating a duplicate.
+- The same `id` with a **different** `repo_id` means the name now belongs to another repository. The submission is rejected with a message that a maintainer must first deal with the old entry (a removal request, §5.6).
+
+**At every sync.** For an entry with `repo_id`, sync looks the repository up **by id** (`GET /repositories/{repo_id}`), not by name:
+- It answers with the current `full_name`. If that differs from the name in `repo_url`, the repository was renamed or transferred: sync uses the new name for everything (stars, releases, icon) and updates `repo_url`, and also `download_url` to the approved asset's current URL, but only if that asset (same tag) still has the digest recorded at approval (§5.4). `id`, `tag`, `version`, the digest and the badges are untouched.
+- It answers 404: the repository is deleted or private, so the entry becomes `unavailable` (`repo-missing`). Whoever now holds the old name is never consulted, so name reuse cannot affect an entry that has a `repo_id`.
+- Any other error is treated like any transient API error today.
+
+**Entries approved before `repo_id` existed** are looked up by name, which is exactly the weakness above, until they are backfilled. Until then sync applies one conservative check: if the repository found at that name was **created after the entry was approved** (`created_at` later than `approved_at`), it cannot be the approved repository, and the entry becomes `unavailable` with `unavailable_reason: "repo-changed"` for a maintainer to look at. The existing backfill workflow also records `repo_id`, and refuses to record it (reporting the entry instead) when it finds the same condition.
+
+**Removal.** A removal request finds its entry by `id` **or** by the current `repo_url`, so an author who types the repository's new name is still found (§5.6).
+
+**Not covered.** A repository that is deleted and then re-created under the same name by its owner has a new `repo_id`: the entry stays `unavailable` until a maintainer removes it and the plugin is submitted again. Renaming a GitHub *account* needs nothing special: the requester check in §5.6 compares the login with the owner part of the current name.
 
 ## 6. Security model (defense in depth — 5 layers)
 
