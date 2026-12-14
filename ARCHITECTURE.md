@@ -218,7 +218,7 @@ Note: `depend` (virion/dependency) is available in plugin.yml but not currently 
 
 **At every sync** (no `.phar` download, no extra API calls: the release list is already fetched):
 - Compare the approved asset's current API `digest` with `asset_digest`. A SLSA attestation is bound to the file's digest, so an unchanged digest means the attestation recorded at approval still holds; this is how §6 layer 5 ("re-verified on every sync") is satisfied without re-downloading anything.
-- Different digest, or `immutable` was true at approval and is not now: set `unavailable: true` and `unavailable_reason: "asset-changed"`. The site shows the plugin as unavailable and its download button is disabled. A maintainer reviews it again; re-approval writes a new `asset_digest`.
+- Different digest, or `immutable` was true at approval and is not now: set `unavailable: true` and `unavailable_reason: "asset-changed"`. The site shows the plugin as unavailable and its download button is disabled. A maintainer reviews it again; re-approval writes a new `asset_digest`. If the file later goes back to exactly the approved digest, the next sync lists the entry again (the bytes are the ones that were reviewed); the badge never changes either way. An entry that is already flagged `asset-changed` and still differs does not cause a new commit on every sync.
 - Sync never raises `build_tier`, `attested` or `immutable`. Upgrading requires a new approval.
 - An asset whose API `digest` is null (very old uploads) cannot be compared; the entry is left as is and listed in the sync log.
 

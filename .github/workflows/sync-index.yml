@@ -10,7 +10,11 @@ name: Sync Plugin Index
 # - Marks entries unavailable if their repo or latest release becomes inaccessible
 # - Commits only when something actually changed
 # - NEVER modifies: tag, version, download_url, build_tier, attestation_checked_at,
-#   all_tags, dev_build (these reflect state at approval time)
+#   all_tags, dev_build, attested, immutable, asset_digest (these reflect state at approval time)
+# - Release integrity (ARCHITECTURE §5.4): compares each approved asset's current digest with
+#   the asset_digest recorded at approval. A mismatch (or a release that stopped being
+#   immutable) sets unavailable=true, unavailable_reason='asset-changed'. Sync can only take
+#   an entry offline this way; it never raises build_tier / attested / immutable.
 on:
   workflow_dispatch:
     inputs:
@@ -70,7 +74,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 << 'PYEOF'
-          import json, os, subprocess, time, urllib.parse, urllib.request, urllib.error
+          import json, os, re, subprocess, time, urllib.parse, urllib.request, urllib.error
           from concurrent.futures import ThreadPoolExecutor, as_completed
 
           FORCE = os.environ.get('FORCE', 'false').lower() == 'true'
@@ -179,11 +183,13 @@ jobs:
 
               if status == 404:
                   entry['unavailable'] = True
+                  entry['unavailable_reason'] = 'repo-missing' if repo_data is None else 'release-missing'
                   entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
                   return entry, True, 'repo_private_or_no_release'
 
               if status >= 400:
                   entry['unavailable'] = True
+                  entry['unavailable_reason'] = None  # transient API error: cause unknown
                   entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
                   return entry, True, f'api_error_{status}'
 
@@ -201,8 +207,30 @@ jobs:
 
               if not phar_asset:
                   entry['unavailable'] = True
+                  entry['unavailable_reason'] = 'release-missing'
                   entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
                   return entry, True, 'release_has_no_phar'
+
+              # ── Release integrity (ARCHITECTURE §5.4) ──────────────────────────
+              # The file a maintainer approved must still be the file users download. A SLSA attestation
+              # is bound to the file's digest, so while the digest matches, the attestation recorded at
+              # approval still holds (no .phar download needed). Sync only takes an entry OFFLINE here;
+              # it never raises a badge. If the file goes back to the approved digest it is listed again.
+              stored_digest = entry.get('asset_digest')
+              current_digest = phar_asset.get('digest')
+              if not (isinstance(current_digest, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', current_digest)):
+                  current_digest = None
+              digest_note = ''
+              if stored_digest:  # entries approved before Phase 9 have none: left alone until backfilled
+                  lost_immutability = entry.get('immutable') is True and release.get('immutable') is not True
+                  if (current_digest and current_digest != stored_digest) or lost_immutability:
+                      already_flagged = entry.get('unavailable') is True and entry.get('unavailable_reason') == 'asset-changed'
+                      entry['unavailable'] = True
+                      entry['unavailable_reason'] = 'asset-changed'
+                      entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+                      return entry, not already_flagged, 'asset_changed'
+                  if current_digest is None:
+                      digest_note = ' (no API digest to compare)'
 
               # NOTE: tag, version, download_url intentionally not stored
               # These reflect the version that was approved — new versions require new submissions.
@@ -249,6 +277,7 @@ jobs:
               entry['icon_url'] = new_icon_url
               entry['stargazers_count'] = new_stars
               entry['unavailable'] = False
+              entry['unavailable_reason'] = None
               entry['last_synced_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
               # NOTE: tag, version, download_url, build_tier, attestation_checked_at,
               #       all_tags, dev_build intentionally NOT modified
@@ -270,7 +299,7 @@ jobs:
                   # For older entries without download_total, initialize with download_count
                   entry['download_total'] = entry.get('download_count', 0)
 
-              return entry, did_change, 'updated' if did_change else 'unchanged'
+              return entry, did_change, ('updated' if did_change else 'unchanged') + digest_note
 
           # ── Main sync loop ──────────────────────────────────────────────
           with open('/tmp/sync_index_input.json') as f:
